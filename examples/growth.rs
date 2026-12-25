@@ -13,6 +13,7 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(7);
     let mut t = Settlement::with_rival(seed);
+    t.teams[PLAYER].growing = true;
     let c = t.teams[PLAYER].hearth;
     for p in stroke(c + ivec2(-40, 11), c + ivec2(30, 11)) {
         t.paint(PLAYER, Tool::Path, p, 3);

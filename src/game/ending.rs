@@ -140,7 +140,8 @@ fn dismiss(
     clock.paused = false;
 }
 
-/// Begins again on a new map. Settings stay as they are, apart from the share of soldiers.
+/// Begins again on a new map. Settings stay as they are, apart from the share of soldiers and
+/// whether the town grows by itself.
 fn start_over(
     _: On<Activate>,
     mut commands: Commands,
@@ -156,7 +157,6 @@ fn start_over(
     next.villager_cap = old.villager_cap;
     next.fires.accidents = old.fires.accidents;
     next.teams[PLAYER].aggression = old.teams[PLAYER].aggression;
-    next.teams[PLAYER].growing = old.teams[PLAYER].growing;
     town.0 = next;
     *clock = Clock {
         speed: 1,

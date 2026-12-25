@@ -90,6 +90,8 @@ impl Options {
         };
         if self.demo {
             paint_demo(&mut town);
+            // Only during the lead-in, so there is a village to look at.
+            town.teams[PLAYER].growing = true;
         }
         town.teams[PLAYER].soldier_share = self.soldiers;
         if let Some(voxels) = self.aggression {
@@ -113,6 +115,7 @@ impl Options {
                 town.tick();
             }
         }
+        town.teams[PLAYER].growing = false;
         town
     }
 }

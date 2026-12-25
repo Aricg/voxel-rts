@@ -133,7 +133,7 @@ pub struct Ending {
 pub struct Team {
     pub hearth: IVec2,
     pub stock: Stock,
-    /// Whether the town may add to its plan by itself.
+    /// Whether the town may add to its plan by itself. Off unless the computer leads the town.
     pub growing: bool,
     /// Percentage of the town's people who are soldiers instead of workers, once it has walls.
     pub soldier_share: u32,
@@ -170,7 +170,7 @@ impl Team {
                 stone: 24,
                 food: 40,
             },
-            growing: true,
+            growing: false,
             soldier_share: 0,
             aggression: AGGRESSION,
             posts: Vec::new(),
@@ -251,6 +251,7 @@ impl Settlement {
         let out = ivec2(SIZE.x / 4, 0);
         let mut s = Self::found(seed, &[middle - out, middle + out], middle);
         s.teams[RIVAL].brain = Some(Brain::default());
+        s.teams[RIVAL].growing = true;
         s
     }
 

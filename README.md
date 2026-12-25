@@ -37,7 +37,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Q, E or right-drag | Turn |
 | Scroll or pinch | Zoom |
 | Space, F | Pause, change speed |
-| G | Turn the town's own growth on or off |
+| G | Turn the town's own growth on or off. It starts off, so only what you paint gets built |
 | H | Turn accidental fires on or off |
 
 ## The map

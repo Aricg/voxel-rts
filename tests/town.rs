@@ -287,6 +287,7 @@ fn trees_and_boulders_are_cleared_before_building() {
 #[test]
 fn the_town_grows_by_itself_but_not_where_the_player_erased() {
     let mut t = Settlement::new(7);
+    t.teams[PLAYER].growing = true;
     drag(&mut t, Tool::Path, 3, ivec2(-40, 11), ivec2(30, 11));
     drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
     // A strip along the street that should stay empty.
@@ -960,6 +961,7 @@ fn soldiers_move_to_the_wall_nearest_the_front_line() {
 #[test]
 fn a_growing_town_leaves_finished_homes_alone() {
     let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = true;
     drag(&mut t, Tool::Path, 3, ivec2(-40, 11), ivec2(30, 11));
     drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
     let mut before: Vec<Site> = Vec::new();
