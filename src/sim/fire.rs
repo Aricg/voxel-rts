@@ -131,6 +131,11 @@ impl Fires {
         self.flames.keys().map(|k| place(*k))
     }
 
+    /// Whether something is neither burning already nor wet.
+    pub(super) fn can_catch(&self, p: IVec3) -> bool {
+        !self.flames.contains_key(&key(p)) && !self.wet.contains_key(&cell_of(p))
+    }
+
     pub fn len(&self) -> usize {
         self.flames.len()
     }
@@ -189,7 +194,7 @@ impl Settlement {
         column.into_iter().find(|p| !self.world.get(*p).is_air())
     }
 
-    fn light(&mut self, p: IVec3) {
+    pub(super) fn light(&mut self, p: IVec3) {
         let c = cell_of(p);
         let is_wet = self.fires.wet.contains_key(&c);
         if is_wet || self.fires.len() >= MOST_FLAMES || self.fires.flames.contains_key(&key(p)) {

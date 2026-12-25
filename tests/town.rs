@@ -1222,3 +1222,87 @@ fn soldiers_on_a_wall_shoot_and_cannot_be_hit() {
     assert_eq!(hits, 8);
     assert_eq!(t.teams[PLAYER].lost, 0);
 }
+
+/// Has the rival's people build a home, with the player's soldiers off duty until it stands.
+fn rival_home(t: &mut Settlement, at: IVec2) {
+    t.teams[PLAYER].soldier_share = 0;
+    run(t, 2.0);
+    assert!(t.paint(RIVAL, Tool::Home, at, 9));
+    for _ in 0..900 {
+        run(t, 1.0);
+        let done = |s: &Site| s.team == RIVAL && s.cells.contains(&at);
+        if t.homes().any(|(_, s)| done(s)) && t.plan.front.side(at) == Some(RIVAL) {
+            return;
+        }
+    }
+    panic!("the home was never finished");
+}
+
+#[test]
+fn soldiers_burn_down_enemy_homes_on_their_side() {
+    let mut t = garrison();
+    let at = t.teams[PLAYER].hearth - ivec2(20, 60);
+    rival_home(&mut t, at);
+    assert_eq!(t.plan.front.pull_side(at), Some(PLAYER));
+    t.teams[PLAYER].soldier_share = 50;
+    let mut burning = false;
+    for _ in 0..300 {
+        for _ in 0..30 {
+            t.tick();
+            burning |= t.arrows(0.0).any(|a| a.2);
+        }
+        if t.plan.get(at) == Cell::Empty {
+            break;
+        }
+    }
+    assert!(burning, "no fire arrows");
+    assert_eq!(t.plan.get(at), Cell::Empty, "still there");
+    run(&mut t, 5.0);
+    let raids = |v: &voxel_rts::sim::Villager| matches!(v.activity, Activity::Raid { .. });
+    assert!(!t.villagers.iter().any(raids));
+}
+
+#[test]
+fn soldiers_hold_their_fire_beside_their_own_town() {
+    let mut t = garrison();
+    let at = t.teams[PLAYER].hearth - ivec2(20, 60);
+    assert!(t.paint(PLAYER, Tool::Farm, at - ivec2(14, 0), 9));
+    rival_home(&mut t, at);
+    assert_eq!(t.plan.front.pull_side(at), Some(PLAYER));
+    t.teams[PLAYER].soldier_share = 50;
+    for _ in 0..60 * 30 {
+        t.tick();
+        assert!(!t.arrows(0.0).any(|a| a.2));
+    }
+    assert_eq!(t.plan.get(at), Cell::Home);
+}
+
+#[test]
+fn soldiers_fight_back_across_the_front_line() {
+    let mut t = garrison();
+    let mut fought = false;
+    for _ in 0..12 {
+        let ours = |v: &voxel_rts::sim::Villager| {
+            v.team == PLAYER && v.soldier && v.activity == Activity::Patrol
+        };
+        let Some(i) = t.villagers.iter().position(ours) else {
+            run(&mut t, 5.0);
+            continue;
+        };
+        let j = t.villagers.iter().position(|v| v.team == RIVAL).unwrap();
+        // They meet in the rival's country, away from any hearth.
+        let c = ivec2(front_line(&t) + 30, t.teams[PLAYER].hearth.y - 80);
+        let y = t.world.surface(c) as f32 + 1.0;
+        t.villagers[i].pos = vec3(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+        t.villagers[j].pos = t.villagers[i].pos + vec3(1.0, 0.0, 0.0);
+        let (us, them) = (t.villagers[i].id, t.villagers[j].id);
+        t.villagers[j].edits.clear();
+        t.villagers[j].activity = Activity::Attack { enemy: us };
+        for _ in 0..60 {
+            t.tick();
+            let me = t.villager(us);
+            fought |= me.is_some_and(|v| v.activity == Activity::Attack { enemy: them });
+        }
+    }
+    assert!(fought, "nobody fought back");
+}

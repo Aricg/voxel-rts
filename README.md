@@ -97,7 +97,7 @@ still run for water when there is a fire.
 
 Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
-soldiers may attack them.
+soldiers may attack them, and they fight back.
 
 On top of a wall nobody can hit a soldier, not even with an arrow. From there they shoot at anyone from
 the other town within 16 voxels, on either side of the front line, once every two and a half seconds.
@@ -110,7 +110,13 @@ dead, and newcomers replace them while there are homes and food.
 A soldier within ten voxels of something the other town has painted erases it, unless building has
 begun. Homes, storage, fields and stretches of wall go whole, streets bit by bit.
 
-Within 32 voxels of their own hearth people and plans are safe, wherever the line is.
+Soldiers also burn down the other town's homes and storage on their own side of the line. Those on a
+wall within 16 voxels shoot fire arrows from there, and otherwise two walk up and do it. Once three
+quarters of what burns is gone, the rest is erased, so it is not rebuilt. That goes for homes and
+storage that are barely begun, too. They hold their fire within eight voxels
+of your own homes, storage and fields, but trees may still carry a fire further. Town walls do not burn.
+
+Within 32 voxels of their own hearth people, plans and buildings are safe, wherever the line is.
 
 ## The rival
 
@@ -170,7 +176,8 @@ new homes, but it never changes one that is already there, so homes stay one sto
 Wood, thatch, ripe wheat and trees burn, and sparks carry fire downwind over small gaps. Stone does
 not burn, and sparks cannot pass a town wall that stands higher than the flames. When a fire near
 the town is noticed, up to three quarters of the villagers run for water, from the well in the first
-storage or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt.
+storage or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt
+unless soldiers of the other town cleared them away.
 
 Some summers lightning strikes a tree, and in autumn or winter a chimney may set a roof alight.
 
@@ -200,6 +207,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
 | `src/sim/arrows.rs` | Whom soldiers on walls shoot at, and arrows in the air |
+| `src/sim/raid.rs` | Which buildings soldiers burn down |
 | `src/sim/combat.rs` | Whom soldiers attack, and which plans they erase |
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |

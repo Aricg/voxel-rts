@@ -1,5 +1,5 @@
 //! Soldiers: how many a town keeps, who serves, and which walls they stand on. What they do to
-//! intruders is in `combat` and `arrows`.
+//! intruders is in `combat`, `arrows` and `raid`.
 
 use bevy::math::IVec2;
 use bevy::platform::collections::HashSet;
@@ -101,7 +101,10 @@ impl Settlement {
                 let d = &mut self.world.deposits[deposit];
                 d.claimed = d.claimed.saturating_sub(1);
             }
-            Activity::Wander | Activity::Patrol | Activity::Attack { .. } => {}
+            Activity::Wander
+            | Activity::Patrol
+            | Activity::Attack { .. }
+            | Activity::Raid { .. } => {}
             _ => return,
         }
         self.villagers[i].drop_everything();

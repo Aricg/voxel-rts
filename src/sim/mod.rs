@@ -12,6 +12,7 @@ pub mod fire;
 pub mod front;
 mod growth;
 pub mod plan;
+mod raid;
 mod rival;
 mod rng;
 mod route;

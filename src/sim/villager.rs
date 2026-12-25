@@ -56,6 +56,10 @@ pub enum Activity {
     Attack {
         enemy: u32,
     },
+    /// Walking up to a building of another town to burn it down, then waiting there.
+    Raid {
+        at: IVec2,
+    },
     /// Running home after an attack.
     Flee,
 }
@@ -136,7 +140,7 @@ impl Villager {
         ivec2(self.pos.x.floor() as i32, self.pos.z.floor() as i32)
     }
 
-    fn face(&mut self, c: IVec2) {
+    pub(super) fn face(&mut self, c: IVec2) {
         let d = c.as_vec2() + 0.5 - vec2(self.pos.x, self.pos.z);
         if d.length_squared() > 0.01 {
             self.facing = d.normalize();
@@ -315,6 +319,7 @@ impl Settlement {
             Activity::Draw => self.draw_water(i),
             Activity::Douse => self.douse(i),
             Activity::Attack { enemy } => self.attack(i, enemy),
+            Activity::Raid { at } => self.approach(i, at),
             Activity::Flee => self.villagers[i].activity = Activity::Idle,
             Activity::Wander => {
                 let v = &mut self.villagers[i];

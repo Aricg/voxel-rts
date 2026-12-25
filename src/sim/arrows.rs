@@ -1,8 +1,10 @@
-//! Arrows: soldiers on top of a wall shoot at anyone from another town who comes close.
+//! Arrows: soldiers on top of a wall shoot at anyone from another town who comes close. Burning
+//! ones are for buildings, which are picked in `raid`.
 
-use bevy::math::{IVec2, Vec3};
+use bevy::math::{IVec2, IVec3, Vec3};
 use bevy::platform::collections::HashSet;
 
+use super::blueprint::cell_of;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -14,11 +16,20 @@ const SECONDS_PER_SHOT: f32 = 2.5;
 /// How high an arrow rises on its way, as a share of the distance.
 const ARC: f32 = 0.15;
 
-/// An arrow in the air. It follows whoever it was shot at.
+/// What an arrow was shot at.
+#[derive(Clone, Copy)]
+enum Mark {
+    /// Someone, whom it follows.
+    Person(u32),
+    /// Part of a building, which it sets alight.
+    Timber(IVec3),
+}
+
+/// An arrow in the air.
 pub(super) struct Arrow {
     from: Vec3,
     team: TeamId,
-    enemy: u32,
+    mark: Mark,
     age: f32,
     /// How long the whole flight takes.
     seconds: f32,
@@ -52,7 +63,12 @@ impl Settlement {
 
     /// Has everyone on a wall who is ready shoot at the nearest enemy that nobody has shot at yet.
     pub(super) fn shoot(&mut self) {
-        let mut hunted: HashSet<u32> = self.arrows.iter().map(|a| a.enemy).collect();
+        let mut hunted: HashSet<u32> = HashSet::default();
+        for arrow in &self.arrows {
+            if let Mark::Person(enemy) = arrow.mark {
+                hunted.insert(enemy);
+            }
+        }
         for team in 0..self.teams.len() {
             let archers: Vec<usize> = (0..self.villagers.len())
                 .filter(|&i| {
@@ -81,48 +97,79 @@ impl Settlement {
                     (v.id, v.cell(), v.pos)
                 };
                 hunted.insert(enemy);
-                let v = &mut self.villagers[i];
-                v.next_shot = self.elapsed + SECONDS_PER_SHOT;
-                v.target = at;
-                let from = v.pos + Vec3::Y * 1.4;
-                self.arrows.push(Arrow {
-                    from,
-                    team,
-                    enemy,
-                    age: 0.0,
-                    seconds: from.distance(goal) / SPEED,
-                });
+                self.loose(i, at, Mark::Person(enemy), goal);
             }
         }
+    }
+
+    /// Shoots a burning arrow at a voxel.
+    pub(super) fn shoot_fire(&mut self, i: usize, timber: IVec3) {
+        self.loose(i, cell_of(timber), Mark::Timber(timber), timber.as_vec3());
+    }
+
+    /// Whether a burning arrow is on its way to a part of the blueprint.
+    pub(super) fn is_torched(&self, site: usize) -> bool {
+        self.arrows.iter().any(|a| match a.mark {
+            Mark::Timber(p) => self.blueprint.parts.get(&p).is_some_and(|p| p.site == site),
+            Mark::Person(_) => false,
+        })
+    }
+
+    fn loose(&mut self, i: usize, at: IVec2, mark: Mark, goal: Vec3) {
+        let v = &mut self.villagers[i];
+        v.next_shot = self.elapsed + SECONDS_PER_SHOT;
+        v.target = at;
+        let from = v.pos + Vec3::Y * 1.4;
+        self.arrows.push(Arrow {
+            from,
+            team: v.team,
+            mark,
+            age: 0.0,
+            seconds: from.distance(goal) / SPEED,
+        });
     }
 
     pub(super) fn tick_arrows(&mut self) {
         for mut arrow in std::mem::take(&mut self.arrows) {
             // It is lost if they died, ran away or got to safety first.
-            let Some(e) = self.index_of(arrow.enemy) else {
-                continue;
-            };
-            if !self.is_target(arrow.team, e) {
+            if let Mark::Person(enemy) = arrow.mark
+                && !self
+                    .index_of(enemy)
+                    .is_some_and(|e| self.is_target(arrow.team, e))
+            {
                 continue;
             }
             arrow.age += STEP;
             if arrow.age < arrow.seconds {
                 self.arrows.push(arrow);
-            } else {
-                self.hit(e);
+                continue;
+            }
+            match arrow.mark {
+                Mark::Person(enemy) => {
+                    if let Some(e) = self.index_of(enemy) {
+                        self.hit(e);
+                    }
+                }
+                Mark::Timber(p) if self.world.get(p).tinder() > 0.0 => self.light(p),
+                Mark::Timber(_) => {}
             }
         }
     }
 
-    /// Where each arrow is and which way it points, some seconds after the last step.
-    pub fn arrows(&self, ahead: f32) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+    /// Where each arrow is, which way it points and whether it burns, some seconds after the last
+    /// step.
+    pub fn arrows(&self, ahead: f32) -> impl Iterator<Item = (Vec3, Vec3, bool)> + '_ {
         self.arrows.iter().filter_map(move |a| {
-            let way = self.villager(a.enemy)?.pos + Vec3::Y - a.from;
+            let (goal, burns) = match a.mark {
+                Mark::Person(enemy) => (self.villager(enemy)?.pos + Vec3::Y, false),
+                Mark::Timber(p) => (p.as_vec3() + 0.5, true),
+            };
+            let way = goal - a.from;
             let part = ((a.age + ahead) / a.seconds.max(STEP)).min(1.0);
             let rise = way.length() * ARC * 4.0;
             let at = a.from + way * part + Vec3::Y * rise * part * (1.0 - part);
             let heading = way + Vec3::Y * rise * (1.0 - 2.0 * part);
-            Some((at, heading.normalize_or(Vec3::Z)))
+            Some((at, heading.normalize_or(Vec3::Z), burns))
         })
     }
 }

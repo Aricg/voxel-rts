@@ -18,6 +18,8 @@ const SECONDS_PER_BLOW: f32 = 0.8;
 const DEADLY: f32 = 0.5;
 /// A soldier this near to a site that nobody has begun to build erases it.
 const CLEARS: i32 = 10;
+/// A home or storage on the soldiers' own side is a ruin once this share of what burns is gone.
+const RUINED: f32 = 0.75;
 /// Nobody is attacked, or has plans erased, this near to their own hearth, wherever the line is, so that a town which
 /// has lost all its land can still begin again.
 const HAVEN: i32 = 32;
@@ -52,17 +54,27 @@ impl Settlement {
         self.until_look = SECONDS_BETWEEN_LOOKS;
         self.shoot();
         self.call_to_arms();
+        self.raid();
         self.clear_zones();
     }
 
     /// Whether soldiers of a team may attack someone. People who are running away are let go.
     fn is_fair_game(&self, team: TeamId, enemy: usize) -> bool {
         let v = &self.villagers[enemy];
+        let intrudes = || !self.is_over_the_line(team, v.cell()) && !self.is_safe(v.team, v.cell());
         v.team != team
             && v.activity != Activity::Flee
-            && !self.is_over_the_line(team, v.cell())
-            && !self.is_safe(v.team, v.cell())
+            && (self.threatens(team, enemy) || intrudes())
             && !self.is_on_wall(v)
+    }
+
+    /// Whether someone is after a soldier of this team, who may then fight back anywhere.
+    fn threatens(&self, team: TeamId, enemy: usize) -> bool {
+        let Activity::Attack { enemy: victim } = self.villagers[enemy].activity else {
+            return false;
+        };
+        self.villager(victim)
+            .is_some_and(|v| v.team == team && v.soldier)
     }
 
     /// Sends the nearest soldiers after each intruder, and calls off those whose enemy got away.
@@ -87,16 +99,20 @@ impl Settlement {
                 }
                 let (enemy, at) = (self.villagers[e].id, self.villagers[e].cell());
                 let across = self.is_across(team, at);
+                let threat = self.threatens(team, e);
                 let sent = gangs.get(&(team, enemy)).copied().unwrap_or(0);
                 for _ in sent..GANG {
                     let ready = (0..self.villagers.len()).filter(|&i| {
                         let v = &self.villagers[i];
                         v.team == team
                             && v.soldier
-                            && matches!(v.activity, Activity::Idle | Activity::Patrol)
-                            && !self.is_over_the_line(team, v.cell())
-                            // Those on a wall across the line defend only that, and nobody else
-                            // crosses the line to help them.
+                            && matches!(
+                                v.activity,
+                                Activity::Idle | Activity::Patrol | Activity::Raid { .. }
+                            )
+                            && (threat || !self.is_over_the_line(team, v.cell()))
+                            // Those across the line defend only themselves and the wall they are
+                            // on, and nobody else crosses the line to help them.
                             && self.is_across(team, v.cell()) == across
                             // Whoever can shoot them stays up on the wall.
                             && !(Self::is_in_range(v.cell(), at) && self.is_on_wall(v))
@@ -216,7 +232,8 @@ impl Settlement {
         self.villagers[i].drop_load();
     }
 
-    /// Erases the other town's sites near soldiers, unless something stands there already.
+    /// Erases the other town's sites near soldiers, unless something stands there already. Homes
+    /// and storage on the soldiers' own side also go once most of what burns is gone.
     fn clear_zones(&mut self) {
         for team in 0..self.teams.len() {
             let guards: Vec<IVec2> = self
@@ -228,21 +245,29 @@ impl Settlement {
             if guards.is_empty() {
                 continue;
             }
+            let in_range = |c: &IVec2| guards.iter().any(|g| Self::is_in_range(*g, *c));
             let watched = |c: &IVec2| {
                 let near = |g: &IVec2| (*g - *c).abs().max_element() <= CLEARS;
                 guards.iter().any(near)
             };
             let sites = self.blueprint.sites.iter().enumerate();
             let suspects: HashSet<usize> = sites
-                .filter(|(_, s)| s.team != team && s.cells.iter().any(watched))
+                .filter(|(_, s)| s.team != team && s.cells.iter().any(in_range))
                 .map(|(i, _)| i)
                 .collect();
             if suspects.is_empty() {
                 continue;
             }
             let mut begun: HashSet<usize> = HashSet::default();
+            // How much there should be of each site that burns, and how much there is.
+            let mut timber: HashMap<usize, (usize, usize)> = HashMap::default();
             let mut built: HashSet<IVec2> = HashSet::default();
             for (&at, part) in &self.blueprint.parts {
+                if suspects.contains(&part.site) && part.voxel.tinder() > 0.0 {
+                    let (wanted, stands) = timber.entry(part.site).or_default();
+                    *wanted += 1;
+                    *stands += usize::from(self.world.get(at) == part.voxel);
+                }
                 if suspects.contains(&part.site)
                     && !part.voxel.is_air()
                     && self.world.get(at) == part.voxel
@@ -259,7 +284,15 @@ impl Settlement {
                 if matches!(site.kind, SiteKind::Path | SiteKind::Garden) {
                     let cells = site.cells.iter().copied();
                     doomed.extend(cells.filter(|c| watched(c) && !built.contains(c)));
-                } else if !begun.contains(&i) {
+                    continue;
+                }
+                let (wanted, stands) = timber.get(&i).copied().unwrap_or_default();
+                let is_ruin = matches!(site.kind, SiteKind::Home | SiteKind::Yard)
+                    && stands as f32 <= wanted as f32 * (1.0 - RUINED)
+                    && !self.is_across(team, self.work[i].middle);
+                if begun.contains(&i) && is_ruin
+                    || !begun.contains(&i) && site.cells.iter().any(watched)
+                {
                     doomed.extend(&site.cells);
                 }
             }

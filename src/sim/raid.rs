@@ -1,0 +1,178 @@
+//! Raids: soldiers burn down the other town's homes and storage on their own side of the front
+//! line. Those on a wall shoot from there if they can, and otherwise two of them walk up to it.
+
+use bevy::math::{IVec2, IVec3, Vec3Swizzles};
+use bevy::platform::collections::{HashMap, HashSet};
+
+use super::blueprint::SiteKind;
+use super::plan::{Cell, stamp};
+use super::villager::Activity;
+use super::world::WalkKind;
+use super::{Settlement, TeamId};
+
+const RAIDERS: usize = 2;
+/// How near raiders come to a building, in cells.
+const STAND_OFF: i32 = 10;
+/// Nothing is set alight this near to the soldiers' own homes, storage and fields. Sparks fly
+/// almost as far.
+const FIREBREAK: i32 = 8;
+
+/// A building that a team wants gone.
+struct Target {
+    site: usize,
+    /// Whatever still stands of it and burns.
+    timber: Vec<IVec3>,
+}
+
+impl Settlement {
+    /// Buildings of other towns that soldiers of a team are to burn down, or have burnt down but
+    /// not cleared away yet.
+    fn raid_targets(&self, team: TeamId) -> Vec<Target> {
+        let sites = self.blueprint.sites.iter().enumerate();
+        let wanted: HashSet<usize> = sites
+            .filter(|(i, s)| {
+                let middle = self.work[*i].middle;
+                s.team != team
+                    && matches!(s.kind, SiteKind::Home | SiteKind::Yard)
+                    && !self.is_across(team, middle)
+                    && !self.is_haven(s.team, middle)
+                    && !self.is_near_own(team, &s.cells)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut standing: HashMap<usize, Vec<IVec3>> = HashMap::default();
+        for (&at, part) in &self.blueprint.parts {
+            if wanted.contains(&part.site)
+                && !part.voxel.is_air()
+                && self.world.get(at) == part.voxel
+                && self.world.natural(at) != part.voxel
+            {
+                let timber = standing.entry(part.site).or_default();
+                if part.voxel.tinder() > 0.0 {
+                    timber.push(at);
+                }
+            }
+        }
+        let targets = standing.into_iter();
+        let mut targets: Vec<Target> = targets
+            .map(|(site, timber)| Target { site, timber })
+            .collect();
+        targets.sort_by_key(|t| t.site);
+        targets
+    }
+
+    /// Whether a fire on some cells would be a danger to a team's own town.
+    fn is_near_own(&self, team: TeamId, cells: &[IVec2]) -> bool {
+        let lo = cells.iter().copied().reduce(IVec2::min).unwrap_or_default() - FIREBREAK;
+        let hi = cells.iter().copied().reduce(IVec2::max).unwrap_or_default() + FIREBREAK;
+        (lo.y..=hi.y).any(|y| {
+            (lo.x..=hi.x).any(|x| {
+                let c = IVec2::new(x, y);
+                matches!(self.plan.get(c), Cell::Home | Cell::Yard | Cell::Farm)
+                    && self.plan.owner(c) == Some(team)
+            })
+        })
+    }
+
+    /// Sends soldiers to the targets, calls them back once those are gone, and has them shoot.
+    pub(super) fn raid(&mut self) {
+        for team in 0..self.teams.len() {
+            let targets = self.raid_targets(team);
+            for i in 0..self.villagers.len() {
+                let v = &self.villagers[i];
+                if v.team == team
+                    && let Activity::Raid { at } = v.activity
+                    && !targets
+                        .iter()
+                        .any(|t| self.blueprint.sites[t.site].cells.contains(&at))
+                {
+                    self.villagers[i].drop_everything();
+                }
+            }
+            for target in targets {
+                self.raid_one(team, &target);
+            }
+        }
+    }
+
+    fn raid_one(&mut self, team: TeamId, target: &Target) {
+        let cells = &self.blueprint.sites[target.site].cells;
+        let middle = self.work[target.site].middle;
+        let far = |c: IVec2| (c - middle).length_squared();
+        let in_range = |c: IVec2| cells.iter().any(|q| Self::is_in_range(c, *q));
+        let mut archers: Vec<usize> = Vec::new();
+        let mut raiders = 0;
+        let mut on_wall = false;
+        for (i, v) in self.villagers.iter().enumerate() {
+            if v.team != team || !v.soldier {
+                continue;
+            }
+            let raids = matches!(v.activity, Activity::Raid { at } if cells.contains(&at));
+            raiders += usize::from(raids);
+            if in_range(v.cell()) {
+                let up = self.is_on_wall(v);
+                on_wall |= up;
+                if up || raids {
+                    archers.push(i);
+                }
+            }
+        }
+        let goal = cells.iter().copied().min_by_key(|c| (far(*c), c.y, c.x));
+        let Some(goal) = goal else { return };
+
+        let site = target.site;
+        if !self.is_torched(site) {
+            let ready = archers
+                .into_iter()
+                .filter(|i| self.villagers[*i].next_shot <= self.elapsed);
+            if let Some(i) = ready.min_by_key(|i| far(self.villagers[*i].cell())) {
+                let me = self.villagers[i].cell();
+                let near = target
+                    .timber
+                    .iter()
+                    .filter(|p| Self::is_in_range(me, p.xz()) && self.fires.can_catch(**p));
+                let mark = near.min_by_key(|p| ((p.xz() - me).length_squared(), -p.y, p.z, p.x));
+                if let Some(&mark) = mark {
+                    self.shoot_fire(i, mark);
+                }
+            }
+        }
+        if on_wall {
+            return;
+        }
+        for _ in raiders..RAIDERS {
+            let ready = (0..self.villagers.len()).filter(|&i| {
+                let v = &self.villagers[i];
+                v.team == team
+                    && v.soldier
+                    && matches!(v.activity, Activity::Idle | Activity::Patrol)
+                    && !self.plan.front.is_off_limits(team, v.cell())
+            });
+            let Some(i) = ready.min_by_key(|i| far(self.villagers[*i].cell())) else {
+                break;
+            };
+            self.villagers[i].drop_everything();
+            self.villagers[i].activity = Activity::Raid { at: goal };
+        }
+    }
+
+    /// Walks up to a building on a raid, and waits there while it burns.
+    pub(super) fn approach(&mut self, i: usize, at: IVec2) {
+        let (team, me) = (self.villagers[i].team, self.villagers[i].cell());
+        if (at - me).abs().max_element() <= STAND_OFF {
+            self.villagers[i].face(at);
+            return;
+        }
+        let spots = stamp(at, STAND_OFF * 2 + 1).into_iter().filter(|c| {
+            self.world.walk(*c).kind != WalkKind::Obstacle
+                && !self.plan.front.is_off_limits(team, *c)
+        });
+        let spot = spots.min_by_key(|c| ((*c - me).length_squared(), c.y, c.x));
+        if !spot.is_some_and(|c| self.send(i, c, 0)) {
+            self.villagers[i].drop_everything();
+        }
+    }
+}
