@@ -245,7 +245,9 @@ fn fall(
     mut fallen: Query<(Entity, &mut Fallen, &mut Transform)>,
 ) {
     for (entity, person, stood) in &people {
-        if town.0.villager(person.id).is_none() {
+        if town.0.has_departed(person.id) {
+            commands.entity(entity).despawn();
+        } else if town.0.villager(person.id).is_none() {
             commands.entity(entity).remove::<Person>().insert(Fallen {
                 seconds: 0.0,
                 stood: *stood,

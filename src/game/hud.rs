@@ -9,9 +9,9 @@ use bevy::ui_widgets::{
 };
 
 use super::brush::{Brush, colour};
-use super::{Clock, Town};
+use super::{Clock, Effort, Town};
 use crate::sim::plan::Tool;
-use crate::sim::{PLAYER, RIVAL, Settlement, Stock, TeamId};
+use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};
 
 const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
 const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
@@ -60,6 +60,26 @@ const SLIDER: f32 = 200.0;
 const THUMB: f32 = 16.0;
 /// The slider moves in steps of this many percent.
 const SHARE_STEP: f32 = 5.0;
+/// The far end of the slider for the most people per town, and its steps.
+const MOST_PEOPLE: f32 = 2000.0;
+const PEOPLE_STEP: f32 = 40.0;
+/// Seconds between updates of the frame rate.
+const READING: f32 = 0.5;
+
+/// Marks the slider that shares out jobs, and its handle.
+#[derive(Component)]
+struct JobDial;
+
+/// Marks the slider for the most people per town, and its handle.
+#[derive(Component)]
+struct CapDial;
+
+#[derive(Component)]
+struct CapLabel;
+
+/// Shows how well the game keeps up while the cap is raised.
+#[derive(Component)]
+struct Strain;
 
 /// The two ends of the job slider say how many people do each job.
 #[derive(Component)]
@@ -77,6 +97,8 @@ pub fn plugin(app: &mut App) {
             show_supplies,
             show_settings,
             show_jobs,
+            show_cap,
+            show_strain,
         ),
     );
 }
@@ -124,13 +146,22 @@ fn setup(mut commands: Commands) {
                 .with_children(|row| supply_line(row, supply, name));
             }
             p.spawn((Settings, label("", 13.0, QUIET)));
-            p.spawn(Node {
+            let row = || Node {
                 margin: UiRect::top(px(6)),
                 column_gap: px(10),
                 align_items: AlignItems::Center,
                 ..default()
-            })
-            .with_children(job_slider);
+            };
+            p.spawn(row()).with_children(job_slider);
+            p.spawn(row()).with_children(cap_slider);
+            p.spawn((
+                Strain,
+                label("", 13.0, QUIET),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ));
         });
 
     commands
@@ -217,53 +248,91 @@ fn supply_line(row: &mut ChildSpawnerCommands, supply: Supply, name: &str) {
 fn job_slider(row: &mut ChildSpawnerCommands) {
     // A fixed width keeps the slider still while the number beside it changes.
     let left = Node {
-        width: px(96),
+        width: px(104),
         ..default()
     };
     row.spawn((Job::Worker, label("", 14.0, TEXT), left));
-    row.spawn((
+    slider(row, JobDial, SliderRange::new(0.0, 100.0), SHARE_STEP)
+        .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+            let share = (change.value / SHARE_STEP).round() * SHARE_STEP;
+            town.0.teams[PLAYER].soldier_share = share as u32;
+        })
+        .with_child(thumb(JobDial));
+    row.spawn((Job::Soldier, label("", 14.0, TEXT)));
+}
+
+/// The most people each town can have.
+fn cap_slider(row: &mut ChildSpawnerCommands) {
+    let left = Node {
+        width: px(104),
+        ..default()
+    };
+    row.spawn((label("Max people", 14.0, TEXT), left));
+    let least = MAX_VILLAGERS as f32;
+    slider(
+        row,
+        CapDial,
+        SliderRange::new(least, MOST_PEOPLE),
+        PEOPLE_STEP,
+    )
+    .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+        let least = MAX_VILLAGERS as f32;
+        let steps = ((change.value - least) / PEOPLE_STEP).round();
+        town.0.villager_cap = (least + steps * PEOPLE_STEP) as usize;
+    })
+    .with_child(thumb(CapDial));
+    row.spawn((CapLabel, label("", 14.0, TEXT)));
+}
+
+/// A slider without its handle.
+fn slider<'a>(
+    row: &'a mut ChildSpawnerCommands,
+    dial: impl Component,
+    range: SliderRange,
+    step: f32,
+) -> EntityCommands<'a> {
+    let mut slider = row.spawn((
+        dial,
         Slider {
             track_click: TrackClick::Snap,
             ..default()
         },
-        SliderRange::new(0.0, 100.0),
-        SliderStep(SHARE_STEP),
-        SliderValue(0.0),
+        range,
+        SliderStep(step),
+        SliderValue(range.start()),
         Node {
             width: px(SLIDER),
             height: px(THUMB),
             align_items: AlignItems::Center,
             ..default()
         },
-        observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
-            let share = (change.value / SHARE_STEP).round() * SHARE_STEP;
-            town.0.teams[PLAYER].soldier_share = share as u32;
-        }),
-    ))
-    .with_children(|slider| {
-        slider.spawn((
-            Node {
-                width: percent(100),
-                height: px(6),
-                border_radius: BorderRadius::all(px(3)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_HOVERED),
-            Pickable::IGNORE,
-        ));
-        slider.spawn((
-            SliderThumb,
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(THUMB),
-                height: px(THUMB),
-                border_radius: BorderRadius::MAX,
-                ..default()
-            },
-            BackgroundColor(TEXT),
-        ));
-    });
-    row.spawn((Job::Soldier, label("", 14.0, TEXT)));
+    ));
+    slider.with_child((
+        Node {
+            width: percent(100),
+            height: px(6),
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        BackgroundColor(BUTTON_HOVERED),
+        Pickable::IGNORE,
+    ));
+    slider
+}
+
+fn thumb(dial: impl Component) -> impl Bundle {
+    (
+        dial,
+        SliderThumb,
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(THUMB),
+            height: px(THUMB),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(TEXT),
+    )
 }
 
 fn shortcuts(
@@ -331,8 +400,8 @@ fn highlight(
 fn show_jobs(
     mut commands: Commands,
     town: Res<Town>,
-    slider: Single<(Entity, &SliderValue, Has<InteractionDisabled>)>,
-    thumb: Single<(&mut Node, &mut BackgroundColor), With<SliderThumb>>,
+    slider: Single<(Entity, &SliderValue, Has<InteractionDisabled>), With<JobDial>>,
+    thumb: Single<(&mut Node, &mut BackgroundColor), (With<SliderThumb>, With<JobDial>)>,
     mut counts: Query<(&Job, &mut Text, &mut TextColor)>,
 ) {
     let share = town.0.teams[PLAYER].soldier_share;
@@ -363,6 +432,62 @@ fn show_jobs(
         text.set_if_neq(Text(line));
         ink.set_if_neq(TextColor(colour));
     }
+}
+
+fn show_cap(
+    mut commands: Commands,
+    town: Res<Town>,
+    slider: Single<(Entity, &SliderValue), With<CapDial>>,
+    mut thumb: Single<&mut Node, (With<SliderThumb>, With<CapDial>)>,
+    mut text: Single<&mut Text, With<CapLabel>>,
+) {
+    let cap = town.0.villager_cap as f32;
+    let (slider, value) = *slider;
+    if value.0 != cap {
+        commands.entity(slider).insert(SliderValue(cap));
+    }
+    let least = MAX_VILLAGERS as f32;
+    let along = ((cap - least) / (MOST_PEOPLE - least)).min(1.0);
+    let left = px(along * (SLIDER - THUMB));
+    if thumb.left != left {
+        thumb.left = left;
+    }
+    text.set_if_neq(Text(format!("{cap} per town")));
+}
+
+/// Frame rate, the slowest frame, and how much of the time goes to the simulation. Whatever is left
+/// goes to drawing, or to waiting for the display.
+fn show_strain(
+    town: Res<Town>,
+    time: Res<Time<Real>>,
+    effort: Res<Effort>,
+    line: Single<(&mut Node, &mut Text), With<Strain>>,
+    mut before: Local<Effort>,
+    mut frames: Local<Vec<f32>>,
+) {
+    let (mut node, mut text) = line.into_inner();
+    let display = if town.0.villager_cap > MAX_VILLAGERS {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    frames.push(time.delta_secs());
+    let seconds: f32 = frames.iter().sum();
+    if seconds < READING {
+        return;
+    }
+    let slowest = frames.iter().copied().fold(0.0, f32::max);
+    text.0 = format!(
+        "{:.0} fps   slowest frame {:.0} ms   simulation {:.0}%",
+        frames.len() as f32 / seconds,
+        slowest * 1000.0,
+        (effort.seconds - before.seconds) / seconds * 100.0,
+    );
+    *before = *effort;
+    frames.clear();
 }
 
 /// The rival's people and stores in one line.

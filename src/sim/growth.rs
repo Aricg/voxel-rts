@@ -13,6 +13,8 @@ use super::{MAX_VILLAGERS, STEP, Settlement, TeamId};
 
 const SECONDS_BETWEEN_IDEAS: f32 = 7.0;
 const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
+/// Guests who join each town in one step while the cap is raised.
+const GUESTS_PER_STEP: usize = 2;
 /// Voxels of unfinished work per villager, not counting town walls, above which the town adds nothing new.
 const BUSY: usize = 25;
 /// Random spots to look at before giving up on an idea.
@@ -33,7 +35,7 @@ impl Settlement {
             self.teams[team].until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
             // Nobody moves to a town that could not feed them.
             let fed = self.teams[team].stock.food >= self.food_for_newcomers(team);
-            if fed && self.population(team) < self.beds(team) {
+            if fed && self.residents(team) < self.beds(team) {
                 self.welcome_newcomer(team);
             }
         }
@@ -57,7 +59,7 @@ impl Settlement {
         for _ in 0..TRIES {
             let done = if short_of_food {
                 self.settle_field(team)
-            } else if self.beds(team) >= MAX_VILLAGERS {
+            } else if self.beds(team) >= self.villager_cap {
                 return;
             } else if roll < 0.9 || !crowded {
                 self.settle_plot(team, Tool::Home)
@@ -70,9 +72,42 @@ impl Settlement {
         }
     }
 
+    /// Fills every town up to a raised cap with guests, who need neither a home nor food, and sends
+    /// people away when there are more than the cap allows.
+    pub(super) fn tick_guests(&mut self) {
+        let raised = self.villager_cap > MAX_VILLAGERS;
+        for team in 0..self.teams.len() {
+            let people = self.population(team);
+            if raised {
+                for _ in 0..self
+                    .villager_cap
+                    .saturating_sub(people)
+                    .min(GUESTS_PER_STEP)
+                {
+                    self.welcome_newcomer(team);
+                    if let Some(v) = self.villagers.last_mut() {
+                        v.guest = true;
+                    }
+                }
+            }
+            let guests = people - self.residents(team);
+            let over = people.saturating_sub(self.villager_cap);
+            let leaving = if raised { over } else { over.max(guests) };
+            if leaving == 0 {
+                continue;
+            }
+            // Guests go first, and whoever came last goes before the others.
+            let mut ids: Vec<(bool, u32)> = self.people(team).map(|v| (v.guest, v.id)).collect();
+            ids.sort_unstable_by(|a, b| b.cmp(a));
+            for (_, id) in ids.into_iter().take(leaving) {
+                self.send_away(id);
+            }
+        }
+    }
+
     /// How many more people will join with the food and homes there are now, one after another.
     pub fn newcomers_expected(&self, team: TeamId) -> usize {
-        let people = self.population(team);
+        let people = self.residents(team);
         // The first to need stored food may join even when there is none.
         let fed = FORAGERS + (self.teams[team].stock.food as usize).max(1);
         self.beds(team).min(fed).saturating_sub(people)
@@ -80,8 +115,8 @@ impl Settlement {
 
     /// Whether everyone who can live here already does.
     pub(super) fn is_crowded(&self, team: TeamId) -> bool {
-        let people = self.population(team);
-        people >= self.beds(team) && people < MAX_VILLAGERS
+        let people = self.residents(team);
+        people >= self.beds(team) && people < self.villager_cap
     }
 
     /// Whether there is so much left to build that new plans can wait. Town walls do not count.

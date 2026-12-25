@@ -48,7 +48,7 @@ pub const VOXELS_PER_LOAD: usize = 20;
 /// Shares that one unit of material is split into, to keep track of what each voxel cost.
 const SHARES: u32 = 40;
 const START_VILLAGERS: usize = 6;
-/// The most people one town can have.
+/// The most people one town can have, unless [`Settlement::villager_cap`] is raised.
 pub const MAX_VILLAGERS: usize = 80;
 const TREE_REGROWS_AFTER: f32 = 150.0;
 
@@ -172,6 +172,9 @@ pub struct Settlement {
     /// Goes up whenever the plan or the outstanding work is worked out again.
     pub revision: u64,
     pub elapsed: f32,
+    /// The most people each town can have. Above [`MAX_VILLAGERS`], guests fill every town up to it
+    /// at once, to try out how large a crowd the game can take.
+    pub villager_cap: usize,
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
@@ -185,6 +188,8 @@ pub struct Settlement {
     next_id: u32,
     /// Who was killed during this step.
     dying: Vec<u32>,
+    /// Who went away because the cap was lowered.
+    departed: HashSet<u32>,
     router: Router,
     rng: Rng,
 }
@@ -218,6 +223,7 @@ impl Settlement {
             fires,
             revision: 0,
             elapsed: 0.0,
+            villager_cap: MAX_VILLAGERS,
             work: Vec::new(),
             touched: HashSet::default(),
             laid: HashMap::default(),
@@ -227,6 +233,7 @@ impl Settlement {
             until_look: 0.0,
             next_id: 0,
             dying: Vec::new(),
+            departed: HashSet::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };
@@ -300,6 +307,7 @@ impl Settlement {
         self.regrow_trees();
         self.tick_front();
         self.tick_growth();
+        self.tick_guests();
         self.tick_rivals();
     }
 
@@ -369,6 +377,11 @@ impl Settlement {
         self.people(team).count()
     }
 
+    /// People who live in a town for good, which leaves out the guests of a raised cap.
+    pub fn residents(&self, team: TeamId) -> usize {
+        self.people(team).filter(|v| !v.guest).count()
+    }
+
     /// Where a team can pile up its stock.
     fn pile_cells(&self, team: TeamId) -> impl Iterator<Item = IVec2> + '_ {
         let cells = self.blueprint.pile_cells.iter().copied();
@@ -395,7 +408,7 @@ impl Settlement {
             .filter(|(i, s)| self.work[*i].edits.len() < s.cells.len() * 2)
             .map(|(_, s)| (s.cells.len() * s.level as usize / 18).max(1))
             .sum();
-        (START_VILLAGERS + homes).min(MAX_VILLAGERS)
+        (START_VILLAGERS + homes).min(self.villager_cap)
     }
 
     /// Works out the blueprint again, and what separates the world from it.

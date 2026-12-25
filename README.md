@@ -15,6 +15,7 @@ cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
+cargo run --release -- --demo --skip 600 --people 1000 --bench 8 --no-vsync  # with 1000 people per town
 cargo test                      # building rules and villagers, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 ```
@@ -26,7 +27,8 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Input | Does |
 | --- | --- |
 | Left-drag | Paint |
-| Slider, top left | Share people out between workers and soldiers |
+| First slider, top left | Share people out between workers and soldiers |
+| Second slider, top left | Most people per town, to find out when the game slows down |
 | 1, 2, 3, 4, 5, 6, 7 | Path, homes, storage, farm, walls, fire, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
@@ -68,6 +70,17 @@ falls short.
   their own food, and everyone after that needs a little over a season's worth in store.
 
 When wood or stone runs low, people fetch it before they clear trees and boulders off building sites.
+
+## How many people the game can take
+
+A town normally holds up to 80 people. Raising the **Max people** slider fills both towns up to the
+number you pick within seconds. The extra people work and fight like the rest, but need neither a home
+nor food. They leave again when you move the slider back. Homes may also be built for as many people
+as the slider allows.
+
+While it is raised, a line below shows the frame rate, the slowest frame of the last half second, and
+how much of the time goes to the simulation. If the frame rate drops while that share is low, drawing
+is what is slow.
 
 ## Soldiers
 

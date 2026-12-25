@@ -6,7 +6,7 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
-use voxel_rts::sim::{Activity, PLAYER, RIVAL, SIZE, STEP, Settlement};
+use voxel_rts::sim::{Activity, MAX_VILLAGERS, PLAYER, RIVAL, SIZE, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -1086,4 +1086,27 @@ fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
     run(&mut t, 240.0);
     assert_eq!(t.plan.get(home), Cell::Home);
     assert!(t.beds(PLAYER) > 6, "the home was built");
+}
+
+#[test]
+fn a_raised_cap_fills_both_towns_until_it_is_lowered() {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    let residents = t.residents(PLAYER);
+    t.villager_cap = 400;
+    run(&mut t, 10.0);
+    assert_eq!(t.population(PLAYER), 400);
+    assert_eq!(t.population(RIVAL), 400);
+    // Guests neither eat nor scare off newcomers.
+    assert_eq!(t.mouths(PLAYER), 0);
+
+    t.villager_cap = 200;
+    run(&mut t, 1.0);
+    assert_eq!(t.population(PLAYER), 200);
+
+    t.villager_cap = MAX_VILLAGERS;
+    run(&mut t, 1.0);
+    assert_eq!(t.population(PLAYER), residents);
+    assert_eq!(t.population(RIVAL), t.residents(RIVAL));
+    assert_eq!(t.teams[PLAYER].lost, 0);
 }

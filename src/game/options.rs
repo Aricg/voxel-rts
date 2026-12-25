@@ -4,8 +4,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
+use super::{Effort, Town};
 use crate::sim::plan::{Tool, stroke};
-use crate::sim::{PLAYER, STEP, Settlement};
+use crate::sim::{MAX_VILLAGERS, PLAYER, STEP, Settlement};
 
 const HELP: &str = "\
 Usage: voxel-rts [options]
@@ -16,6 +17,7 @@ Usage: voxel-rts [options]
   --skip <seconds>      Let the town run this long before the window opens
   --fire <seconds>      Then set light to a home and let it burn this long
   --soldiers <percent>  Share of your people who serve once there is a wall (default 0)
+  --people <number>     Fill each town up to this many people at once
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
   --shot <file.png>     Save a picture and quit
@@ -30,6 +32,7 @@ pub struct Options {
     skip: f32,
     fire: Option<f32>,
     soldiers: u32,
+    people: Option<usize>,
     shot: Option<String>,
     pub bench: Option<f32>,
     pub no_vsync: bool,
@@ -59,6 +62,7 @@ impl Options {
                 "--skip" => out.skip = number(value()?)?,
                 "--fire" => out.fire = Some(number(value()?)?),
                 "--soldiers" => out.soldiers = number(value()?)?.clamp(0.0, 100.0) as u32,
+                "--people" => out.people = Some(number(value()?)? as usize),
                 "--view" => out.view = Some((number(value()?)?, number(value()?)?)),
                 "--focus" => out.focus = Some(vec2(number(value()?)?, number(value()?)?)),
                 "--shot" => out.shot = Some(value()?),
@@ -82,6 +86,9 @@ impl Options {
             paint_demo(&mut town);
         }
         town.teams[PLAYER].soldier_share = self.soldiers;
+        if let Some(people) = self.people {
+            town.villager_cap = people.max(MAX_VILLAGERS);
+        }
         for _ in 0..(self.skip / STEP) as u32 {
             town.tick();
         }
@@ -145,6 +152,9 @@ fn bench(
     options: Res<Options>,
     time: Res<Time<Real>>,
     window: Single<&Window>,
+    town: Res<Town>,
+    effort: Res<Effort>,
+    mut begun: Local<Effort>,
     mut frames: Local<Vec<f32>>,
     mut settled: Local<Option<f32>>,
     mut exit: MessageWriter<AppExit>,
@@ -155,6 +165,9 @@ fn bench(
     if frames.len() <= WARM_UP {
         return;
     }
+    if settled.is_none() {
+        *begun = *effort;
+    }
     let start = *settled.get_or_insert(time.elapsed_secs());
     if time.elapsed_secs() - start < seconds {
         return;
@@ -164,10 +177,12 @@ fn bench(
     sorted.sort_by(f32::total_cmp);
     let at = |q: f32| sorted[((sorted.len() - 1) as f32 * q) as usize];
     let mean = rest.iter().sum::<f32>() / rest.len() as f32;
+    let spent = effort.seconds - begun.seconds;
     println!(
         "{}x{}, {} frames: {:.0} fps on average, {:.0} fps in the slowest 1%\n\
          frame time: median {:.2} ms, 99% under {:.2} ms, worst {:.2} ms\n\
-         first {WARM_UP} frames: {:.0} ms in all, worst {:.0} ms",
+         first {WARM_UP} frames: {:.0} ms in all, worst {:.0} ms\n\
+         simulation: {} people, {:.2} ms per step, {:.0}% of the time",
         window.physical_width(),
         window.physical_height(),
         rest.len(),
@@ -178,6 +193,9 @@ fn bench(
         at(1.0),
         first.iter().sum::<f32>(),
         first.iter().copied().fold(0.0, f32::max),
+        town.0.villagers.len(),
+        1000.0 * spent / (effort.steps - begun.steps).max(1) as f32,
+        100.0 * spent / (time.elapsed_secs() - start),
     );
     exit.write(AppExit::Success);
 }

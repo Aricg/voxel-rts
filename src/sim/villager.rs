@@ -67,6 +67,8 @@ pub struct Villager {
     pub team: TeamId,
     /// Soldiers leave the town's work to others, but still help put out fires.
     pub soldier: bool,
+    /// Here only while the cap on people is raised.
+    pub guest: bool,
     /// The spot on a wall that a soldier has claimed.
     pub post: Option<IVec2>,
     /// Middle of the soles, in voxel units.
@@ -105,6 +107,7 @@ impl Villager {
             id,
             team,
             soldier: false,
+            guest: false,
             post: None,
             pos,
             previous: pos,
