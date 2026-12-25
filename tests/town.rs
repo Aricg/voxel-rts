@@ -6,7 +6,7 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::gate::Gate;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
-use voxel_rts::sim::voxel::Voxel;
+use voxel_rts::sim::voxel::{Material, Voxel};
 use voxel_rts::sim::{Activity, PLAYER, RIVAL, SIZE, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
@@ -2008,4 +2008,35 @@ fn soldiers_get_into_a_ring_wall_through_a_burnt_gate() {
     }
     run(&mut t, 60.0);
     assert!(inside(&t), "nobody went in");
+}
+
+#[test]
+fn paint_counts_as_unfinished_during_a_pause_and_under_trees() {
+    let mut t = town();
+    let tree = t
+        .world
+        .deposits
+        .iter()
+        .find(|d| d.material == Material::Wood);
+    let c = tree.expect("a tree").cell;
+    t.paint(PLAYER, Tool::Path, c, 3);
+    t.catch_up(0.2);
+    let shown = t.unfinished_cells(PLAYER);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            assert!(shown.contains(&(c + ivec2(x, z))));
+        }
+    }
+}
+
+#[test]
+fn the_brush_reaches_only_what_it_would_paint() {
+    let t = town();
+    let lake = voxel_rts::sim::all_cells().find(|c| t.world.is_water(*c));
+    let lake = lake.expect("a lake");
+    assert!(!t.brush_reach(PLAYER, Tool::Home, lake, 5).contains(&lake));
+    let dry = t.teams[PLAYER].hearth + ivec2(20, 0);
+    assert!(t.brush_reach(PLAYER, Tool::Home, dry, 5).contains(&dry));
+    // Without soldiers there is no red paint.
+    assert!(t.brush_reach(PLAYER, Tool::Rally, dry, 5).is_empty());
 }

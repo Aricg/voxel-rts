@@ -211,6 +211,8 @@ pub struct Settlement {
     /// How the game ended, once one of the towns has nobody left.
     pub ending: Option<Ending>,
     work: Vec<Work>,
+    /// Ground for paths and gardens that is under a tree or boulder.
+    held_back: HashSet<IVec2>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
     /// What builders put where, and the shares of material it cost. Whoever takes it down gets
@@ -270,6 +272,7 @@ impl Settlement {
             attacks: ATTACKS,
             ending: None,
             work: Vec::new(),
+            held_back: HashSet::default(),
             touched: HashSet::default(),
             laid: HashMap::default(),
             replan: false,
@@ -377,11 +380,23 @@ impl Settlement {
         held + self.work.iter().map(|w| w.edits.len()).sum::<usize>()
     }
 
-    /// Ground cells with work that none of a team's villagers has taken on yet.
+    /// Ground cells a team still has work on, including what builders are busy with and what waits
+    /// for a tree or boulder to go.
     pub fn unfinished_cells(&self, team: TeamId) -> HashSet<IVec2> {
         let work = self.work.iter().filter(|w| w.team == team);
-        let edits = work.flat_map(|w| &w.edits);
-        edits.map(|e| cell_of(e.at)).collect()
+        let held = self.people(team).flat_map(|v| &v.edits);
+        let edits = work.flat_map(|w| &w.edits).chain(held);
+        let waiting = self.held_back.iter().copied();
+        let waiting = waiting.filter(|c| self.plan.owner(*c) == Some(team));
+        edits.map(|e| cell_of(e.at)).chain(waiting).collect()
+    }
+
+    /// Works out what was painted while time stands still, at the pace of [`Settlement::tick`].
+    pub fn catch_up(&mut self, seconds: f32) {
+        self.since_replan += seconds;
+        if self.replan && self.since_replan > 0.1 {
+            self.redraw();
+        }
     }
 
     /// Voxels one team still has to place or remove.
@@ -602,6 +617,7 @@ impl Settlement {
                 leftovers.middle = cell_of(e.at);
             }
         }
+        self.held_back = held_back;
         for team in &mut self.teams {
             team.shown_stock = None;
         }

@@ -46,6 +46,11 @@ The map is 512 by 512 voxels. The two towns start 256 voxels apart with the lake
 land is gentle for about 90 voxels around each town and slowly turns to hills further out. Zoom all
 the way out to see nearly the whole map at once.
 
+## Paint
+
+What you paint stays tinted and outlined until it is built. The tint lies on top of snow, shines
+faintly through trees and buildings, and appears during a pause too.
+
 ## Building over things
 
 Whatever you paint last takes over. A path through a house cuts it in two, and a wall, field, storage or
@@ -169,7 +174,7 @@ You lead the blue town in the west and the computer leads the red one in the eas
 villagers, stores and buildings, and both cut the same trees and boulders.
 
 You can build on either side of the front line, but never within four voxels of the other town's
-ground. The brush preview turns dark where you cannot paint. The fire brush only works on your own
+ground. The brush preview turns black where you cannot paint. The fire brush only works on your own
 side and on ground you painted, but the wind may still carry a fire across. Towns that grow by
 themselves, the rival's included, look for room on their own side.
 

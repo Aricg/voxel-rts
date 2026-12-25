@@ -10,6 +10,7 @@ mod gates;
 mod hud;
 pub mod mesher;
 mod options;
+mod overlay;
 mod people;
 mod rally;
 mod seasons;
@@ -94,7 +95,7 @@ pub fn run() -> AppExit {
             people::plugin,
             arrows::plugin,
             flames::plugin,
-            front::plugin,
+            (overlay::plugin, front::plugin),
             gates::plugin,
             rally::plugin,
             brush::plugin,
@@ -113,6 +114,8 @@ fn advance(
     mut effort: ResMut<Effort>,
 ) {
     if clock.paused {
+        // What is painted during a pause shows at once, even though nobody builds it yet.
+        town.0.catch_up(time.delta_secs());
         return;
     }
     // After a long hitch, drop time instead of trying to catch up all at once.

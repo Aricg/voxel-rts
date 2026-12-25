@@ -124,7 +124,7 @@ fn turn(at: IVec3, patchiness: f32) -> f32 {
 }
 
 const SNOW: [u8; 3] = [240, 244, 250];
-const SNOW_HEIGHT: f32 = 0.12;
+pub const SNOW_HEIGHT: f32 = 0.12;
 
 /// Y of the voxel snow would lie on in one column, if any.
 fn snow_bed(world: &World, x: i32, z: i32) -> Option<i32> {

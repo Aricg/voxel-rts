@@ -8,8 +8,9 @@ use bevy::ui_widgets::{
     ValueChange, observe,
 };
 
-use super::brush::{Brush, colour};
+use super::brush::Brush;
 use super::ending::Card;
+use super::overlay::colour;
 use super::{Clock, Effort, Town};
 use crate::sim::plan::Tool;
 use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};

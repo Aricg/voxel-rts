@@ -1,14 +1,18 @@
 //! The paint brush: what is under the cursor, the preview, and the strokes themselves.
 
-use bevy::light::NotShadowCaster;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use super::Town;
-use super::mesher::MeshParts;
+use super::overlay::{self, Throughs, colour, outlined};
 use crate::sim::PLAYER;
 use crate::sim::plan::{Cell, Tool, stamp, stroke};
 use crate::sim::world::{World, in_map};
+
+/// Where the brush does nothing.
+const REFUSED: Color = Color::srgb(0.05, 0.05, 0.07);
+/// The line around paint that waits to be built.
+const OUTLINE: Color = Color::srgb(0.10, 0.09, 0.14);
 
 #[derive(Resource)]
 pub struct Brush {
@@ -54,39 +58,13 @@ pub fn plugin(app: &mut App) {
     .add_systems(Update, (aim, paint, show_preview, show_unfinished).chain());
 }
 
-fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let glow = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.spawn((
-        Preview,
-        MeshMaterial3d(glow.clone()),
-        Transform::default(),
-        NotShadowCaster,
-    ));
-    commands.spawn((
-        Ghost,
-        MeshMaterial3d(glow),
-        Transform::default(),
-        NotShadowCaster,
-    ));
-}
-
-pub fn colour(tool: Tool) -> Color {
-    match tool {
-        Tool::Path => Color::srgb(0.96, 0.87, 0.62),
-        Tool::Home => Color::srgb(0.95, 0.50, 0.36),
-        Tool::Yard => Color::srgb(0.42, 0.72, 0.95),
-        Tool::Farm => Color::srgb(0.62, 0.80, 0.30),
-        Tool::Wall => Color::srgb(0.74, 0.72, 0.78),
-        Tool::Fire => Color::srgb(1.0, 0.58, 0.12),
-        Tool::Erase => Color::srgb(0.98, 0.72, 0.80),
-        Tool::Rally => Color::srgb(1.0, 0.03, 0.03),
-    }
+fn setup(
+    mut commands: Commands,
+    mut solid: ResMut<Assets<StandardMaterial>>,
+    mut through: Throughs,
+) {
+    overlay::spawn(&mut commands, Ghost, 10.0, &mut solid, &mut through);
+    overlay::spawn(&mut commands, Preview, 50.0, &mut solid, &mut through);
 }
 
 /// Steps along a ray until it dips under the natural ground. Trees and roofs are ignored, so a
@@ -166,46 +144,39 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
     brush.last = Some(to);
 }
 
-/// A sheet of tinted squares lying just above the ground.
-pub fn sheet(world: &World, cells: impl Iterator<Item = (IVec2, Color, f32)>) -> Option<Mesh> {
-    let mut out = MeshParts::default();
-    for (c, colour, alpha) in cells {
-        let y = world.surface(c) as f32 + 1.06;
-        let c4 = colour.with_alpha(alpha).to_linear().to_f32_array();
-        out.quad(vec3(c.x as f32, y, c.y as f32), Vec3::Z, Vec3::X, [c4; 4]);
-    }
-    (!out.is_empty()).then(|| out.build())
-}
-
 fn show_preview(
     mut commands: Commands,
     brush: Res<Brush>,
     town: Res<Town>,
     mut meshes: ResMut<Assets<Mesh>>,
     preview: Single<Entity, With<Preview>>,
-    mut shown: Local<Option<(IVec2, Tool, i32, bool)>>,
+    mut shown: Local<Option<(IVec2, Tool, i32, usize, u64)>>,
 ) {
     // The rally brush runs dry once there is a cell for every soldier.
-    let dry = brush.tool == Tool::Rally && town.0.rally_room(PLAYER) == 0;
-    let wanted = brush.at.map(|c| (c, brush.tool, brush.size(), dry));
+    let room = match brush.tool {
+        Tool::Rally => town.0.rally_room(PLAYER),
+        _ => 0,
+    };
+    let wanted = brush
+        .at
+        .map(|c| (c, brush.tool, brush.size(), room, town.0.revision));
     if *shown == wanted {
         return;
     }
     *shown = wanted;
-    let mesh = wanted.and_then(|(c, tool, size, dry)| {
-        let cells = stamp(c, size).into_iter().map(|q| {
-            // Ground too close to the other team's cannot be painted.
-            let takes = match tool {
-                Tool::Rally => !dry && town.0.can_rally(PLAYER, q),
-                _ => town.0.plan.takes_brush(PLAYER, tool, q),
-            };
-            if takes {
-                (q, colour(tool), 0.55)
-            } else {
-                (q, Color::BLACK, 0.35)
-            }
-        });
-        sheet(&town.0.world, cells)
+    let mesh = wanted.and_then(|(c, tool, size, ..)| {
+        let takes = town.0.brush_reach(PLAYER, tool, c, size);
+        let cells: Vec<(IVec2, Color, f32)> = stamp(c, size)
+            .into_iter()
+            .map(|q| {
+                if takes.contains(&q) {
+                    (q, colour(tool), 0.6)
+                } else {
+                    (q, REFUSED, 0.75)
+                }
+            })
+            .collect();
+        outlined(&town.0.world, &cells, Color::WHITE)
     });
     match mesh {
         Some(mesh) => commands.entity(*preview).insert(Mesh3d(meshes.add(mesh))),
@@ -225,7 +196,8 @@ fn show_unfinished(
         return;
     }
     *shown = town.0.revision;
-    let cells = town.0.unfinished_cells(PLAYER).into_iter().filter_map(|c| {
+    let cells = town.0.unfinished_cells(PLAYER).into_iter();
+    let cells = cells.filter_map(|c| {
         let tool = match town.0.plan.get(c) {
             Cell::Path => Tool::Path,
             Cell::Home => Tool::Home,
@@ -234,9 +206,10 @@ fn show_unfinished(
             Cell::Wall | Cell::Gate => Tool::Wall,
             Cell::Empty => return None,
         };
-        Some((c, colour(tool), 0.42))
+        Some((c, colour(tool), 0.7))
     });
-    match sheet(&town.0.world, cells) {
+    let cells: Vec<(IVec2, Color, f32)> = cells.collect();
+    match outlined(&town.0.world, &cells, OUTLINE) {
         Some(mesh) => commands.entity(*ghost).insert(Mesh3d(meshes.add(mesh))),
         None => commands.entity(*ghost).remove::<Mesh3d>(),
     };

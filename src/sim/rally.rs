@@ -4,7 +4,7 @@
 use bevy::math::IVec2;
 use bevy::platform::collections::HashSet;
 
-use super::plan::{Cell, stamp};
+use super::plan::{Cell, Tool, stamp};
 use super::villager::Activity;
 use super::world::{WalkKind, in_map};
 use super::{SIZE, STEP, Settlement, TeamId, Villager};
@@ -55,15 +55,46 @@ impl Settlement {
     }
 
     pub(super) fn paint_rally(&mut self, team: TeamId, mut cells: Vec<IVec2>, centre: IVec2) {
-        cells.retain(|c| self.can_rally(team, *c) && !self.is_rally(team, *c));
-        cells.sort_by_key(|c| (*c - centre).length_squared());
-        cells.truncate(self.rally_room(team));
+        self.keep_paintable(team, &mut cells, centre);
         let spots = cells.into_iter().map(|at| Spot {
             at,
             blocked_until: 0.0,
         });
         self.teams[team].rally.extend(spots);
         self.until_roll_call = 0.0;
+    }
+
+    /// Leaves the cells that would become red: those nearest the middle, while there are soldiers.
+    fn keep_paintable(&self, team: TeamId, cells: &mut Vec<IVec2>, centre: IVec2) {
+        cells.retain(|c| self.can_rally(team, *c) && !self.is_rally(team, *c));
+        cells.sort_by_key(|c| (*c - centre).length_squared());
+        cells.truncate(self.rally_room(team));
+    }
+
+    /// The cells under a brush where it would do something, or already has.
+    pub fn brush_reach(
+        &self,
+        team: TeamId,
+        tool: Tool,
+        centre: IVec2,
+        size: i32,
+    ) -> HashSet<IVec2> {
+        let mut cells = stamp(centre, size);
+        if tool == Tool::Rally {
+            let red: Vec<IVec2> = cells
+                .iter()
+                .copied()
+                .filter(|c| self.is_rally(team, *c))
+                .collect();
+            self.keep_paintable(team, &mut cells, centre);
+            cells.extend(red);
+        } else {
+            cells.retain(|c| {
+                self.plan.can_paint(&self.world, team, tool, *c)
+                    || (tool == Tool::Erase && self.is_rally(team, *c))
+            });
+        }
+        cells.into_iter().collect()
     }
 
     /// Takes the red paint off under a brush, and leaves what the town has built there alone.

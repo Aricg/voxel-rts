@@ -1,11 +1,10 @@
 //! Draws the front line on the ground: white, with each town's colour fading out behind it. Finished
 //! buildings on the wrong side of it get an outline of their own.
 
-use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::Town;
-use super::brush::sheet;
+use super::overlay::{self, Throughs, sheet};
 use crate::sim::plan::stamp;
 use crate::sim::world::{CELLS, cell_index, in_map};
 use crate::sim::{PLAYER, all_cells};
@@ -24,20 +23,12 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, draw);
 }
 
-fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let paint = StandardMaterial {
-        base_color: Color::WHITE,
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    };
-    commands.spawn((
-        Line,
-        MeshMaterial3d(materials.add(paint)),
-        Transform::default(),
-        NotShadowCaster,
-    ));
+fn setup(
+    mut commands: Commands,
+    mut solid: ResMut<Assets<StandardMaterial>>,
+    mut through: Throughs,
+) {
+    overlay::spawn(&mut commands, Line, 1.0, &mut solid, &mut through);
 }
 
 fn draw(

@@ -1,11 +1,10 @@
 //! Draws the red paint where the player's soldiers line up.
 
-use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::Town;
-use super::brush::colour;
 use super::mesher::MeshParts;
+use super::overlay::{self, LIFT, Throughs, colour};
 use crate::sim::PLAYER;
 use crate::sim::plan::{Tool, stamp};
 
@@ -16,20 +15,12 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, draw);
 }
 
-fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let paint = StandardMaterial {
-        base_color: Color::WHITE,
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    };
-    commands.spawn((
-        Paint,
-        MeshMaterial3d(materials.add(paint)),
-        Transform::default(),
-        NotShadowCaster,
-    ));
+fn setup(
+    mut commands: Commands,
+    mut solid: ResMut<Assets<StandardMaterial>>,
+    mut through: Throughs,
+) {
+    overlay::spawn(&mut commands, Paint, 30.0, &mut solid, &mut through);
 }
 
 /// Solid red on every painted cell, with a glow around it that shows past whoever stands there. It
@@ -55,7 +46,7 @@ fn draw(
     };
     let mut glow: Vec<(IVec2, u8)> = Vec::new();
     for &(at, floor) in &spots {
-        lay(at, floor, 1.20, 1.0);
+        lay(at, floor, LIFT + 0.06, 1.0);
         for c in stamp(at, 3) {
             let there = world.walk(c).floor;
             let level = there.abs_diff(floor) <= 2;
@@ -65,7 +56,7 @@ fn draw(
         }
     }
     for (c, floor) in glow {
-        lay(c, floor, 1.16, 0.85);
+        lay(c, floor, LIFT + 0.03, 0.85);
     }
     if out.is_empty() {
         commands.entity(*paint).remove::<Mesh3d>();

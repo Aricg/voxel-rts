@@ -124,6 +124,15 @@ impl Plan {
         }
     }
 
+    /// Whether painting a cell would do anything: the brush works here, it is not at the very edge
+    /// of the map, and only paths go on water.
+    pub fn can_paint(&self, world: &World, team: TeamId, tool: Tool, c: IVec2) -> bool {
+        // Keep a margin so eaves and gardens stay on the map.
+        let inside = c.x >= 4 && c.y >= 4 && c.x < super::SIZE.x - 4 && c.y < super::SIZE.z - 4;
+        let dry = matches!(tool, Tool::Path | Tool::Erase | Tool::Rally) || !world.is_water(c);
+        inside && dry && self.takes_brush(team, tool, c)
+    }
+
     /// Cells of one kind, in map order.
     pub fn cells_of(&self, kind: Cell) -> impl Iterator<Item = IVec2> + '_ {
         let cells = self.cells.iter().enumerate();
@@ -137,15 +146,11 @@ impl Plan {
     /// Whatever is painted last takes over from what was there, so a path dragged through a house
     /// cuts it in two. The one exception is a path and a wall that cross, which make a gate
     /// whichever came first. Only paths may cross water, where they become bridges. Nothing
-    /// changes where [`Plan::takes_brush`] says no.
+    /// changes where [`Plan::can_paint`] says no.
     pub fn paint(&mut self, world: &World, team: TeamId, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {
-            // Keep a margin so eaves and gardens stay on the map.
-            if c.x < 4 || c.y < 4 || c.x >= super::SIZE.x - 4 || c.y >= super::SIZE.z - 4 {
-                continue;
-            }
-            if !self.takes_brush(team, tool, c) {
+            if !self.can_paint(world, team, tool, c) {
                 continue;
             }
             let i = cell_index(c);
@@ -155,7 +160,6 @@ impl Plan {
                 Tool::Fire | Tool::Rally => old,
                 Tool::Path if matches!(old, Cell::Wall | Cell::Gate) => Cell::Gate,
                 Tool::Path => Cell::Path,
-                _ if world.is_water(c) => old,
                 Tool::Wall if matches!(old, Cell::Path | Cell::Gate) => Cell::Gate,
                 Tool::Wall => Cell::Wall,
                 Tool::Farm => Cell::Farm,
