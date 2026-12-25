@@ -28,7 +28,8 @@ The first build compiles the engine and takes several minutes. Later builds take
 | --- | --- |
 | Left-drag | Paint |
 | First slider, top left | Share people out between workers and soldiers |
-| Second slider, top left | Most people per town, to find out when the game slows down |
+| Second slider, top left | How far past the front line soldiers attack |
+| Third slider, top left | Most people per town, to find out when the game slows down |
 | 1, 2, 3, 4, 5, 6, 7 | Path, homes, storage, farm, walls, fire, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
@@ -99,6 +100,13 @@ Soldiers attack anyone from the other town who is on their side of the front lin
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
 soldiers may attack them, and they fight back.
 
+The **Aggression** slider sets how many voxels past the front line soldiers attack, from 0 to 100. It
+starts at 20, takes effect at once and goes for both towns. Within that distance they shoot at people
+and set homes and storage on fire, without crossing the line: they walk up to it and shoot from there.
+Arrows fly 16 voxels plus the aggression, so they reach that far, and soldiers on a wall make use of
+that too. A building past the line is erased only after a fire arrow has hit it. At 0 soldiers keep to
+their own side, apart from those on a wall, as described below.
+
 On top of a wall nobody can hit a soldier, not even with an arrow. From there they shoot at anyone from
 the other town within 16 voxels, on either side of the front line, once every two and a half seconds.
 An arrow kills or sends running with the same odds as a spear.
@@ -142,7 +150,7 @@ that applies:
 6. Two dozen people or more and stone to spare: paint a wall around the town.
 
 Once it has a wall, a fifth of its people are soldiers. Its own people never cross the front line, so
-for now only yours are at risk.
+until the aggression reaches them only yours are at risk.
 
 ## The front line
 

@@ -62,7 +62,7 @@ fn draw(
     // Only a narrow band of a large map is anywhere near the line.
     let mut near = vec![false; CELLS];
     for p in front.line() {
-        for c in stamp(p, BAND) {
+        for c in stamp(*p, BAND) {
             near[cell_index(c)] = true;
         }
     }

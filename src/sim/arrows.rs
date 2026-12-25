@@ -1,5 +1,5 @@
-//! Arrows: soldiers on top of a wall shoot at anyone from another town who comes close. Burning
-//! ones are for buildings, which are picked in `raid`.
+//! Arrows: soldiers on top of a wall shoot at anyone from another town who comes close, and those on
+//! the ground at people past the front line. Burning ones are for buildings, picked in `raid`.
 
 use bevy::math::{IVec2, IVec3, Vec3};
 use bevy::platform::collections::HashSet;
@@ -8,7 +8,7 @@ use super::blueprint::cell_of;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
-/// How far an arrow flies, in cells.
+/// How far an arrow flies, in cells, before the soldiers' aggression is added.
 const RANGE: i32 = 16;
 /// Voxels per second.
 const SPEED: f32 = 32.0;
@@ -46,9 +46,22 @@ impl Settlement {
             && self.teams[v.team].posts.iter().any(|p| p.at == c)
     }
 
-    /// Whether someone at one cell can shoot at another.
-    pub(super) fn is_in_range(from: IVec2, to: IVec2) -> bool {
+    /// How far arrows fly, in cells. It grows with the aggression, so that soldiers can hit
+    /// everything they are meant to attack without crossing the front line.
+    pub(super) fn reach(&self) -> i32 {
+        RANGE + self.aggression as i32
+    }
+
+    /// Whether an arrow shot at one cell flies as far as another.
+    pub(super) fn is_in_range(&self, from: IVec2, to: IVec2) -> bool {
+        (from - to).length_squared() <= self.reach().pow(2)
+    }
+
+    /// Whether a soldier at one cell shoots at people at another: anyone close by, and further away
+    /// only those whom the team's soldiers are out to attack.
+    pub(super) fn can_shoot(&self, team: TeamId, from: IVec2, to: IVec2) -> bool {
         (from - to).length_squared() <= RANGE * RANGE
+            || self.is_in_range(from, to) && self.is_hunted(team, to)
     }
 
     /// Whether a team's arrows may hit someone. Unlike a spear, they do so on either side of the
@@ -87,18 +100,40 @@ impl Settlement {
                 let far = |e: &usize| (self.villagers[*e].cell() - me).length_squared();
                 let near = targets.iter().copied().filter(|&e| {
                     let v = &self.villagers[e];
-                    Self::is_in_range(me, v.cell()) && !hunted.contains(&v.id)
+                    !hunted.contains(&v.id) && self.can_shoot(team, me, v.cell())
                 });
                 let Some(e) = near.min_by_key(far) else {
                     continue;
                 };
-                let (enemy, at, goal) = {
-                    let v = &self.villagers[e];
-                    (v.id, v.cell(), v.pos)
-                };
-                hunted.insert(enemy);
-                self.loose(i, at, Mark::Person(enemy), goal);
+                hunted.insert(self.villagers[e].id);
+                self.shoot_at(i, e);
             }
+        }
+    }
+
+    fn shoot_at(&mut self, i: usize, enemy: usize) {
+        let e = &self.villagers[enemy];
+        let (id, at, goal) = (e.id, e.cell(), e.pos);
+        self.loose(i, at, Mark::Person(id), goal);
+    }
+
+    /// Shoots at someone past the front line from this side of it, after walking up to it if need
+    /// be.
+    pub(super) fn snipe(&mut self, i: usize, enemy: usize) {
+        let (team, me) = (self.villagers[i].team, self.villagers[i].cell());
+        let at = self.villagers[enemy].cell();
+        // If the line has moved past them, they fall back first.
+        let astray = self.plan.front.is_off_limits(team, me);
+        if !astray && self.can_shoot(team, me, at) {
+            self.villagers[i].face(at);
+            if self.villagers[i].next_shot <= self.elapsed {
+                self.shoot_at(i, enemy);
+            }
+        } else if self.walk_up(i, at, self.reach()) {
+            // They will have moved by then, so look again half way.
+            self.villagers[i].shorten_route();
+        } else {
+            self.villagers[i].drop_everything();
         }
     }
 
@@ -150,7 +185,10 @@ impl Settlement {
                         self.hit(e);
                     }
                 }
-                Mark::Timber(p) if self.world.get(p).tinder() > 0.0 => self.light(p),
+                Mark::Timber(p) if self.world.get(p).tinder() > 0.0 => {
+                    self.torched.insert(cell_of(p), self.elapsed);
+                    self.light(p);
+                }
                 Mark::Timber(_) => {}
             }
         }

@@ -63,12 +63,22 @@ const SHARE_STEP: f32 = 5.0;
 /// The far end of the slider for the most people per town, and its steps.
 const MOST_PEOPLE: f32 = 2000.0;
 const PEOPLE_STEP: f32 = 40.0;
+/// The far end of the slider for the soldiers' aggression in voxels, and its steps.
+const MOST_AGGRESSION: f32 = 100.0;
+const AGGRESSION_STEP: f32 = 5.0;
 /// Seconds between updates of the frame rate.
 const READING: f32 = 0.5;
 
 /// Marks the slider that shares out jobs, and its handle.
 #[derive(Component)]
 struct JobDial;
+
+/// Marks the slider for the soldiers' aggression, and its handle.
+#[derive(Component)]
+struct AggressionDial;
+
+#[derive(Component)]
+struct AggressionLabel;
 
 /// Marks the slider for the most people per town, and its handle.
 #[derive(Component)]
@@ -97,6 +107,7 @@ pub fn plugin(app: &mut App) {
             show_supplies,
             show_settings,
             show_jobs,
+            show_aggression,
             show_cap,
             show_strain,
         ),
@@ -153,6 +164,7 @@ fn setup(mut commands: Commands) {
                 ..default()
             };
             p.spawn(row()).with_children(job_slider);
+            p.spawn(row()).with_children(aggression_slider);
             p.spawn(row()).with_children(cap_slider);
             p.spawn((
                 Strain,
@@ -259,6 +271,27 @@ fn job_slider(row: &mut ChildSpawnerCommands) {
         })
         .with_child(thumb(JobDial));
     row.spawn((Job::Soldier, label("", 14.0, TEXT)));
+}
+
+/// How far past the front line soldiers of both towns attack.
+fn aggression_slider(row: &mut ChildSpawnerCommands) {
+    let left = Node {
+        width: px(104),
+        ..default()
+    };
+    row.spawn((label("Aggression", 14.0, TEXT), left));
+    slider(
+        row,
+        AggressionDial,
+        SliderRange::new(0.0, MOST_AGGRESSION),
+        AGGRESSION_STEP,
+    )
+    .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+        let voxels = (change.value / AGGRESSION_STEP).round() * AGGRESSION_STEP;
+        town.0.aggression = voxels as u32;
+    })
+    .with_child(thumb(AggressionDial));
+    row.spawn((AggressionLabel, label("", 14.0, TEXT)));
 }
 
 /// The most people each town can have.
@@ -432,6 +465,25 @@ fn show_jobs(
         text.set_if_neq(Text(line));
         ink.set_if_neq(TextColor(colour));
     }
+}
+
+fn show_aggression(
+    mut commands: Commands,
+    town: Res<Town>,
+    slider: Single<(Entity, &SliderValue), With<AggressionDial>>,
+    mut thumb: Single<&mut Node, (With<SliderThumb>, With<AggressionDial>)>,
+    mut text: Single<&mut Text, With<AggressionLabel>>,
+) {
+    let voxels = town.0.aggression as f32;
+    let (slider, value) = *slider;
+    if value.0 != voxels {
+        commands.entity(slider).insert(SliderValue(voxels));
+    }
+    let left = px((voxels / MOST_AGGRESSION).min(1.0) * (SLIDER - THUMB));
+    if thumb.left != left {
+        thumb.left = left;
+    }
+    text.set_if_neq(Text(format!("{voxels} voxels")));
 }
 
 fn show_cap(

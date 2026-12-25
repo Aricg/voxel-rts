@@ -53,6 +53,8 @@ pub struct Front {
     balance: Vec<f32>,
     /// [`pull`] at every whole number of steps along X, from `1 - POINTS` up, and along Z.
     table: Vec<f32>,
+    /// Points along the line, a few voxels apart. Empty while there is only one town.
+    line: Vec<IVec2>,
     /// The team whose finished building covers each cell. Empty while there is only one town.
     built: Vec<Option<u8>>,
     /// Goes up whenever the line may have moved.
@@ -92,6 +94,7 @@ impl Front {
                 }
             }
         }
+        self.line = self.trace_line();
     }
 
     /// The balance at a spot on the ground: above zero on the player's side.
@@ -150,10 +153,18 @@ impl Front {
     }
 
     /// Points along the line, a few voxels apart.
-    pub fn line(&self) -> Vec<IVec2> {
-        if self.balance.is_empty() {
-            return Vec::new();
-        }
+    pub fn line(&self) -> &[IVec2] {
+        &self.line
+    }
+
+    /// Whether a cell is at most this many voxels from the line, however far that is. Unlike
+    /// [`Front::distance`], this holds far from the line too.
+    pub fn is_within(&self, c: IVec2, voxels: i32) -> bool {
+        let near = |p: &IVec2| (*p - c).length_squared() <= voxels * voxels;
+        self.line.iter().any(near)
+    }
+
+    fn trace_line(&self) -> Vec<IVec2> {
         let ours = |x: i32, z: i32| self.balance[(z * POINTS + x) as usize] > 0.0;
         let mut line = Vec::new();
         for z in 0..POINTS - 1 {

@@ -110,6 +110,9 @@ impl Stock {
     }
 }
 
+/// What [`Settlement::aggression`] starts at.
+const AGGRESSION: u32 = 20;
+
 /// One town: where it began, what it owns, and how it is getting on.
 pub struct Team {
     pub hearth: IVec2,
@@ -178,6 +181,9 @@ pub struct Settlement {
     /// The most people each town can have. Above [`MAX_VILLAGERS`], guests fill every town up to it
     /// at once, to try out how large a crowd the game can take.
     pub villager_cap: usize,
+    /// How many voxels past the front line soldiers of every town attack whatever they find. They
+    /// shoot across it, and still do not cross it themselves.
+    pub aggression: u32,
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
@@ -192,6 +198,8 @@ pub struct Settlement {
     /// Who was killed during this step.
     dying: Vec<u32>,
     arrows: Vec<Arrow>,
+    /// Where burning arrows have hit buildings, and when.
+    torched: HashMap<IVec2, f32>,
     /// Who went away because the cap was lowered.
     departed: HashSet<u32>,
     router: Router,
@@ -228,6 +236,7 @@ impl Settlement {
             revision: 0,
             elapsed: 0.0,
             villager_cap: MAX_VILLAGERS,
+            aggression: AGGRESSION,
             work: Vec::new(),
             touched: HashSet::default(),
             laid: HashMap::default(),
@@ -238,6 +247,7 @@ impl Settlement {
             next_id: 0,
             dying: Vec::new(),
             arrows: Vec::new(),
+            torched: HashMap::default(),
             departed: HashSet::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),

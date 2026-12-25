@@ -121,7 +121,7 @@ impl Settlement {
             return;
         }
         self.until_inspection = SECONDS_BETWEEN_INSPECTIONS;
-        let line = self.plan.front.line();
+        let line = self.plan.front.line().to_vec();
         for team in 0..self.teams.len() {
             self.teams[team].posts = self.find_posts(team, &line);
         }

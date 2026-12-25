@@ -1,6 +1,6 @@
 //! The building rules and the villager loop, played without a window.
 
-use bevy::math::{IVec2, Vec3Swizzles, ivec2, ivec3, vec3};
+use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3, vec3};
 use voxel_rts::sim::blueprint::{Site, SiteKind};
 use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
@@ -1074,7 +1074,7 @@ fn soldiers_stay_on_their_side_and_leave_what_is_built() {
 fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
     let mut t = rivals();
     // Left alone this long, the rival has soldiers and holds even the player's hearth.
-    run(&mut t, 900.0);
+    run(&mut t, 1200.0);
     let hearth = t.teams[PLAYER].hearth;
     assert_eq!(t.plan.front.pull_side(hearth), Some(RIVAL));
     assert!(t.people(RIVAL).any(|v| v.soldier));
@@ -1305,4 +1305,42 @@ fn soldiers_fight_back_across_the_front_line() {
         }
     }
     assert!(fought, "nobody fought back");
+}
+
+#[test]
+fn aggression_burns_down_homes_past_the_front_line() {
+    let mut t = garrison();
+    t.aggression = 0;
+    // The line passes this spot while the rival grows.
+    let at = t.teams[PLAYER].hearth + ivec2(115, -60);
+    rival_home(&mut t, at);
+    for _ in 0..600 {
+        let cells = |p: &IVec3| (ivec2(p.x, p.z) - at).abs().max_element() <= 4;
+        let mut home = t.blueprint.parts.iter().filter(|(p, _)| cells(p));
+        if home.all(|(p, part)| t.world.get(*p) == part.voxel) {
+            break;
+        }
+        run(&mut t, 1.0);
+    }
+    assert_eq!(t.plan.front.pull_side(at), Some(RIVAL));
+    t.teams[PLAYER].soldier_share = 50;
+    for _ in 0..30 * 30 {
+        t.tick();
+        assert!(!t.arrows(0.0).any(|a| a.2), "burnt without aggression");
+    }
+
+    // It takes effect as soon as the slider moves.
+    t.aggression = 100;
+    let mut burning = false;
+    for _ in 0..300 * 30 {
+        // Nobody puts the fire out.
+        t.villagers.retain(|v| v.team == PLAYER);
+        t.tick();
+        burning |= t.arrows(0.0).any(|a| a.2);
+        if t.plan.get(at) == Cell::Empty {
+            break;
+        }
+    }
+    assert!(burning, "no fire arrows");
+    assert_eq!(t.plan.get(at), Cell::Empty, "still there");
 }

@@ -1,18 +1,20 @@
 //! Raids: soldiers burn down the other town's homes and storage on their own side of the front
-//! line. Those on a wall shoot from there if they can, and otherwise two of them walk up to it.
+//! line, and as far past it as their aggression goes. Those on a wall shoot from there if they can, and otherwise two of them walk up to it.
 
 use bevy::math::{IVec2, IVec3, Vec3Swizzles};
 use bevy::platform::collections::{HashMap, HashSet};
 
 use super::blueprint::SiteKind;
-use super::plan::{Cell, stamp};
+use super::plan::Cell;
 use super::villager::Activity;
-use super::world::WalkKind;
+use super::world::{WalkKind, in_map};
 use super::{Settlement, TeamId};
 
 const RAIDERS: usize = 2;
-/// How near raiders come to a building, in cells.
+/// How near raiders come to a building on their own side, in cells.
 const STAND_OFF: i32 = 10;
+/// For a building past the front line they come this much nearer than an arrow flies.
+const MARGIN: i32 = 4;
 /// Nothing is set alight this near to the soldiers' own homes, storage and fields. Sparks fly
 /// almost as far.
 const FIREBREAK: i32 = 8;
@@ -34,7 +36,7 @@ impl Settlement {
                 let middle = self.work[*i].middle;
                 s.team != team
                     && matches!(s.kind, SiteKind::Home | SiteKind::Yard)
-                    && !self.is_across(team, middle)
+                    && self.is_raidable(team, *i)
                     && !self.is_haven(s.team, middle)
                     && !self.is_near_own(team, &s.cells)
             })
@@ -62,6 +64,13 @@ impl Settlement {
             .collect();
         targets.sort_by_key(|t| t.site);
         targets
+    }
+
+    /// Whether a building stands where a team's soldiers do not put up with it: on their own side,
+    /// or with any part of it near enough past the line.
+    pub(super) fn is_raidable(&self, team: TeamId, site: usize) -> bool {
+        let mut cells = self.blueprint.sites[site].cells.iter();
+        !self.is_across(team, self.work[site].middle) || cells.any(|c| self.is_hunted(team, *c))
     }
 
     /// Whether a fire on some cells would be a danger to a team's own town.
@@ -102,7 +111,7 @@ impl Settlement {
         let cells = &self.blueprint.sites[target.site].cells;
         let middle = self.work[target.site].middle;
         let far = |c: IVec2| (c - middle).length_squared();
-        let in_range = |c: IVec2| cells.iter().any(|q| Self::is_in_range(c, *q));
+        let in_range = |c: IVec2| cells.iter().any(|q| self.is_in_range(c, *q));
         let mut archers: Vec<usize> = Vec::new();
         let mut raiders = 0;
         let mut on_wall = false;
@@ -120,7 +129,14 @@ impl Settlement {
                 }
             }
         }
-        let goal = cells.iter().copied().min_by_key(|c| (far(*c), c.y, c.x));
+        // Past the line, the near end is what they have to reach.
+        let across = self.is_across(team, middle);
+        let line = self.plan.front.line();
+        let depth = |c: IVec2| line.iter().map(|p| (*p - c).length_squared()).min();
+        let goal = cells.iter().copied().min_by_key(|c| {
+            let depth = if across { depth(*c) } else { None };
+            (depth, far(*c), c.y, c.x)
+        });
         let Some(goal) = goal else { return };
 
         let site = target.site;
@@ -133,7 +149,7 @@ impl Settlement {
                 let near = target
                     .timber
                     .iter()
-                    .filter(|p| Self::is_in_range(me, p.xz()) && self.fires.can_catch(**p));
+                    .filter(|p| self.is_in_range(me, p.xz()) && self.fires.can_catch(**p));
                 let mark = near.min_by_key(|p| ((p.xz() - me).length_squared(), -p.y, p.z, p.x));
                 if let Some(&mark) = mark {
                     self.shoot_fire(i, mark);
@@ -162,17 +178,36 @@ impl Settlement {
     /// Walks up to a building on a raid, and waits there while it burns.
     pub(super) fn approach(&mut self, i: usize, at: IVec2) {
         let (team, me) = (self.villagers[i].team, self.villagers[i].cell());
-        if (at - me).abs().max_element() <= STAND_OFF {
+        let near = if self.is_across(team, at) {
+            self.reach() - MARGIN
+        } else {
+            STAND_OFF
+        };
+        // If the line has moved past them, they fall back first.
+        let astray = self.plan.front.is_off_limits(team, me);
+        if !astray && (at - me).length_squared() <= near * near {
             self.villagers[i].face(at);
-            return;
+        } else if !self.walk_up(i, at, near) {
+            self.villagers[i].drop_everything();
         }
-        let spots = stamp(at, STAND_OFF * 2 + 1).into_iter().filter(|c| {
-            self.world.walk(*c).kind != WalkKind::Obstacle
+    }
+
+    /// Sends a soldier to the closest ground on their own side from where a cell is at most this
+    /// far away. Returns false if there is none, or no way there.
+    pub(super) fn walk_up(&mut self, i: usize, at: IVec2, near: i32) -> bool {
+        let (team, me) = (self.villagers[i].team, self.villagers[i].cell());
+        // From further away a few steps make no difference, so not every cell is looked at.
+        let step = 1 + near / 16;
+        let steps = near / step;
+        let offsets =
+            (-steps..=steps).flat_map(|z| (-steps..=steps).map(move |x| IVec2::new(x, z)));
+        let spots = offsets.map(|o| at + o * step).filter(|c| {
+            (*c - at).length_squared() <= near * near
+                && in_map(*c)
+                && self.world.walk(*c).kind != WalkKind::Obstacle
                 && !self.plan.front.is_off_limits(team, *c)
         });
         let spot = spots.min_by_key(|c| ((*c - me).length_squared(), c.y, c.x));
-        if !spot.is_some_and(|c| self.send(i, c, 0)) {
-            self.villagers[i].drop_everything();
-        }
+        spot.is_some_and(|c| self.send(i, c, 0))
     }
 }

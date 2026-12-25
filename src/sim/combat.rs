@@ -1,5 +1,5 @@
-//! Fighting hand to hand: soldiers go after anyone from another town on their own side of the front line, and
-//! clear away what the other town has painted near them but not built yet.
+//! Fighting: soldiers go after anyone from another town on their own side of the front line, shoot at
+//! those a little way past it, and clear away what the other town has painted near them but not built yet.
 
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -18,8 +18,10 @@ const SECONDS_PER_BLOW: f32 = 0.8;
 const DEADLY: f32 = 0.5;
 /// A soldier this near to a site that nobody has begun to build erases it.
 const CLEARS: i32 = 10;
-/// A home or storage on the soldiers' own side is a ruin once this share of what burns is gone.
+/// A home or storage that soldiers burn down is a ruin once this share of what burns is gone.
 const RUINED: f32 = 0.75;
+/// How many seconds a building past the line counts as hit by a burning arrow.
+const SMOULDERS: f32 = 120.0;
 /// Nobody is attacked, or has plans erased, this near to their own hearth, wherever the line is, so that a town which
 /// has lost all its land can still begin again.
 const HAVEN: i32 = 32;
@@ -39,7 +41,17 @@ impl Settlement {
 
     /// Whether a team's people have nothing to fear from the other town's soldiers at a cell.
     pub(super) fn is_safe(&self, team: TeamId, c: IVec2) -> bool {
-        self.is_haven(team, c) || !self.is_over_the_line(team, c)
+        let reach = self.aggression as i32;
+        self.is_haven(team, c)
+            || !self.is_over_the_line(team, c)
+                && (reach == 0 || !self.plan.front.is_within(c, reach))
+    }
+
+    /// Whether a team's soldiers attack whatever is at a cell because of their aggression: on their
+    /// own side, or not too far past the front line.
+    pub(super) fn is_hunted(&self, team: TeamId, c: IVec2) -> bool {
+        let reach = self.aggression as i32;
+        reach > 0 && (!self.is_across(team, c) || self.plan.front.is_within(c, reach))
     }
 
     pub(super) fn is_haven(&self, team: TeamId, c: IVec2) -> bool {
@@ -53,15 +65,20 @@ impl Settlement {
         }
         self.until_look = SECONDS_BETWEEN_LOOKS;
         self.shoot();
-        self.call_to_arms();
+        // Buildings go first, or people about past the line would keep every soldier busy.
         self.raid();
+        self.call_to_arms();
         self.clear_zones();
     }
 
     /// Whether soldiers of a team may attack someone. People who are running away are let go.
     fn is_fair_game(&self, team: TeamId, enemy: usize) -> bool {
         let v = &self.villagers[enemy];
-        let intrudes = || !self.is_over_the_line(team, v.cell()) && !self.is_safe(v.team, v.cell());
+        let intrudes = || {
+            let c = v.cell();
+            !self.is_haven(v.team, c)
+                && (!self.is_over_the_line(team, c) || self.is_hunted(team, c))
+        };
         v.team != team
             && v.activity != Activity::Flee
             && (self.threatens(team, enemy) || intrudes())
@@ -93,35 +110,49 @@ impl Settlement {
             }
         }
         for team in 0..self.teams.len() {
+            let mut free: Vec<usize> = (0..self.villagers.len())
+                .filter(|&i| {
+                    let v = &self.villagers[i];
+                    v.team == team
+                        && v.soldier
+                        && matches!(
+                            v.activity,
+                            Activity::Idle | Activity::Patrol | Activity::Raid { .. }
+                        )
+                })
+                .collect();
             for e in 0..self.villagers.len() {
+                if free.is_empty() {
+                    break;
+                }
                 if !self.is_fair_game(team, e) {
                     continue;
                 }
                 let (enemy, at) = (self.villagers[e].id, self.villagers[e].cell());
                 let across = self.is_across(team, at);
                 let threat = self.threatens(team, e);
+                let from_afar = self.is_sniped(team, at);
                 let sent = gangs.get(&(team, enemy)).copied().unwrap_or(0);
                 for _ in sent..GANG {
-                    let ready = (0..self.villagers.len()).filter(|&i| {
+                    let ready = free.iter().copied().filter(|&i| {
                         let v = &self.villagers[i];
-                        v.team == team
-                            && v.soldier
-                            && matches!(
-                                v.activity,
-                                Activity::Idle | Activity::Patrol | Activity::Raid { .. }
-                            )
-                            && (threat || !self.is_over_the_line(team, v.cell()))
-                            // Those across the line defend only themselves and the wall they are
-                            // on, and nobody else crosses the line to help them.
+                        // Those across the line defend only themselves and the wall they are on,
+                        // and nobody else crosses the line to help them.
+                        let meets = (threat || !self.is_over_the_line(team, v.cell()))
                             && self.is_across(team, v.cell()) == across
-                            // Whoever can shoot them stays up on the wall.
-                            && !(Self::is_in_range(v.cell(), at) && self.is_on_wall(v))
-                            && (!across || (v.cell() - at).abs().max_element() <= CLEARS)
+                            && (!across || (v.cell() - at).abs().max_element() <= CLEARS);
+                        let snipes = from_afar
+                            && !matches!(v.activity, Activity::Raid { .. })
+                            && !self.plan.front.is_off_limits(team, v.cell());
+                        // Whoever can shoot them stays up on the wall.
+                        (meets || snipes)
+                            && !(self.can_shoot(team, v.cell(), at) && self.is_on_wall(v))
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
                     let Some(i) = ready.min_by_key(far) else {
                         break;
                     };
+                    free.retain(|f| *f != i);
                     self.villagers[i].drop_everything();
                     self.villagers[i].activity = Activity::Attack { enemy };
                 }
@@ -129,7 +160,12 @@ impl Settlement {
         }
     }
 
-    /// Runs up to an enemy and strikes.
+    /// Whether a team's soldiers attack people at a cell, but may not walk there.
+    fn is_sniped(&self, team: TeamId, c: IVec2) -> bool {
+        self.plan.front.is_off_limits(team, c) && self.is_hunted(team, c)
+    }
+
+    /// Runs up to an enemy and strikes, or shoots if they are past the front line.
     pub(super) fn attack(&mut self, i: usize, enemy: u32) {
         let team = self.villagers[i].team;
         let target = self.index_of(enemy);
@@ -137,7 +173,17 @@ impl Settlement {
             self.villagers[i].drop_everything();
             return;
         };
-        let at = self.villagers[e].cell();
+        let (me, at) = (self.villagers[i].cell(), self.villagers[e].cell());
+        // Whoever is across the line already, on the way to a wall, fights those close by there.
+        let near = if self.plan.front.is_off_limits(team, me) {
+            CLEARS
+        } else {
+            SPEAR
+        };
+        if (at - me).abs().max_element() > near && self.is_sniped(team, at) {
+            self.snipe(i, e);
+            return;
+        }
         if (at - self.villagers[i].cell()).abs().max_element() > SPEAR {
             if self.send(i, at, 1) {
                 // They will have moved by then, so look again half way.
@@ -233,8 +279,10 @@ impl Settlement {
     }
 
     /// Erases the other town's sites near soldiers, unless something stands there already. Homes
-    /// and storage on the soldiers' own side also go once most of what burns is gone.
+    /// and storage that soldiers may burn down also go once most of what burns is gone.
     fn clear_zones(&mut self) {
+        let now = self.elapsed;
+        self.torched.retain(|_, hit| now - *hit < SMOULDERS);
         for team in 0..self.teams.len() {
             let guards: Vec<IVec2> = self
                 .people(team)
@@ -245,7 +293,7 @@ impl Settlement {
             if guards.is_empty() {
                 continue;
             }
-            let in_range = |c: &IVec2| guards.iter().any(|g| Self::is_in_range(*g, *c));
+            let in_range = |c: &IVec2| guards.iter().any(|g| self.is_in_range(*g, *c));
             let watched = |c: &IVec2| {
                 let near = |g: &IVec2| (*g - *c).abs().max_element() <= CLEARS;
                 guards.iter().any(near)
@@ -289,7 +337,10 @@ impl Settlement {
                 let (wanted, stands) = timber.get(&i).copied().unwrap_or_default();
                 let is_ruin = matches!(site.kind, SiteKind::Home | SiteKind::Yard)
                     && stands as f32 <= wanted as f32 * (1.0 - RUINED)
-                    && !self.is_across(team, self.work[i].middle);
+                    && self.is_raidable(team, i)
+                    // Past the line it takes a hit first, or plans would vanish from afar.
+                    && (!self.is_across(team, self.work[i].middle)
+                        || site.cells.iter().any(|c| self.torched.contains_key(c)));
                 if begun.contains(&i) && is_ruin
                     || !begun.contains(&i) && site.cells.iter().any(watched)
                 {
