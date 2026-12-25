@@ -33,7 +33,7 @@ impl Settlement {
             self.teams[team].until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
             // Nobody moves to a town that could not feed them.
             let fed = self.teams[team].stock.food >= self.food_for_newcomers(team);
-            if fed && self.population(team) < self.beds(team) {
+            if fed && self.population(team) < self.beds(team).min(self.villager_cap) {
                 self.welcome_newcomer(team);
             }
         }
@@ -75,7 +75,8 @@ impl Settlement {
         let people = self.population(team);
         // The first to need stored food may join even when there is none.
         let fed = FORAGERS + (self.teams[team].stock.food as usize).max(1);
-        self.beds(team).min(fed).saturating_sub(people)
+        let room = self.beds(team).min(self.villager_cap);
+        room.min(fed).saturating_sub(people)
     }
 
     /// Whether everyone who can live here already does.

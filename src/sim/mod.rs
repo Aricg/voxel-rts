@@ -408,14 +408,14 @@ impl Settlement {
     }
 
     /// People a team's homes have room for. A home counts once most of it is standing, so adding a
-    /// storey does not turn anyone out.
+    /// storey does not turn anyone out. This may be more than the cap lets in.
     pub fn beds(&self, team: TeamId) -> usize {
         let homes: usize = self
             .homes_of(team)
             .filter(|(i, s)| self.work[*i].edits.len() < s.cells.len() * 2)
             .map(|(_, s)| (s.cells.len() * s.level as usize / 18).max(1))
             .sum();
-        (START_VILLAGERS + homes).min(self.villager_cap)
+        START_VILLAGERS + homes
     }
 
     /// Works out the blueprint again, and what separates the world from it.

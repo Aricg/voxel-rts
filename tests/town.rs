@@ -1104,8 +1104,10 @@ fn the_cap_only_limits_who_may_join() {
     assert!(people < more && more <= t.beds(PLAYER));
 
     // Nobody has to leave when it is lowered, but nobody new joins.
+    let beds = t.beds(PLAYER);
     t.villager_cap = people;
     run(&mut t, 30.0);
+    assert_eq!(t.beds(PLAYER), beds);
     assert_eq!(t.population(PLAYER), more);
 }
 

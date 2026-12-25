@@ -19,6 +19,7 @@ const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
 const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
 const SHORT: Color = Color::srgb(1.0, 0.70, 0.32);
+const FULL: Color = Color::srgb(1.0, 0.36, 0.32);
 const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
 
 const TOOLS: [(Tool, &str, KeyCode); 7] = [
@@ -38,6 +39,8 @@ struct ToolButton(Tool);
 #[derive(Component, Clone, Copy)]
 enum Supply {
     Villagers,
+    /// Stands behind the number of villagers, in a colour of its own.
+    Housing,
     Working,
     Wood,
     Stone,
@@ -254,6 +257,9 @@ fn supply_line(row: &mut ChildSpawnerCommands, supply: Supply, name: &str) {
     };
     row.spawn((label(name, 15.0, QUIET), left));
     row.spawn((supply, label("", 17.0, TEXT)));
+    if let Supply::Villagers = supply {
+        row.spawn((Supply::Housing, label("", 17.0, TEXT)));
+    }
 }
 
 /// Workers at one end, soldiers at the other, and a handle to share people out between them.
@@ -555,15 +561,18 @@ fn summary(t: &Settlement, team: TeamId) -> String {
     )
 }
 
-/// What the player's town has of something out of what it needs, and whether that is too little.
-fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (String, bool) {
+/// What the player's town has of something out of what it needs, and the colour that says whether
+/// that is too little.
+fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (String, Color) {
     let stock = t.teams[PLAYER].stock;
     let pair = |have: u32, need: u32| (format!("{have}/{need}"), have < need);
-    match supply {
+    let (line, short) = match supply {
         Supply::Villagers => {
-            let line = format!("{}/{}", t.population(PLAYER), t.beds(PLAYER));
-            (line, false)
+            let people = t.population(PLAYER);
+            let ink = if people >= t.villager_cap { FULL } else { TEXT };
+            return (people.to_string(), ink);
         }
+        Supply::Housing => (format!("/{}", t.beds(PLAYER)), false),
         Supply::Working => {
             let (workers, idle) = (t.workers(PLAYER), t.idle(PLAYER));
             // Idle hands only matter while there is something left to build.
@@ -576,15 +585,16 @@ fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (String, bool) {
             let (line, short) = pair(stock.food, need.food);
             (format!("{line}  +{}", t.newcomers_expected(PLAYER)), short)
         }
-    }
+    };
+    (line, if short { SHORT } else { TEXT })
 }
 
 fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &mut Text, &mut TextColor)>) {
     let need = town.0.needed(PLAYER);
     for (supply, mut text, mut ink) in &mut texts {
-        let (line, short) = supply_state(&town.0, need, *supply);
+        let (line, colour) = supply_state(&town.0, need, *supply);
         text.set_if_neq(Text(line));
-        ink.set_if_neq(TextColor(if short { SHORT } else { TEXT }));
+        ink.set_if_neq(TextColor(colour));
     }
 }
 
