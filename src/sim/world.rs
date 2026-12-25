@@ -386,7 +386,10 @@ impl World {
     /// Puts a felled tree back if every voxel it needs is free.
     pub fn regrow(&mut self, id: usize) -> bool {
         let voxels = self.deposits[id].voxels.clone();
-        if voxels.iter().any(|(p, _)| !self.get(*p).is_air()) {
+        if voxels
+            .iter()
+            .any(|(p, _)| !matches!(self.get(*p), Voxel::Air | Voxel::Char))
+        {
             return false;
         }
         for (p, v) in voxels {

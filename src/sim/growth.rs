@@ -5,14 +5,14 @@
 
 use bevy::math::{IVec2, ivec2};
 
-use super::blueprint::{MAX_LEVEL, SIDES, SiteKind};
+use super::blueprint::{MAX_LEVEL, SIDES, SiteKind, at};
 use super::plan::{Cell, Tool, stamp};
 use super::world::cell_index;
 use super::{MAX_VILLAGERS, STEP, Settlement, Villager};
 
 const SECONDS_BETWEEN_IDEAS: f32 = 7.0;
 const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
-/// Voxels of unfinished work per villager above which the town adds nothing new.
+/// Voxels of unfinished work per villager, not counting town walls, above which the town adds nothing new.
 const BUSY: usize = 25;
 const LARGEST_HOME: usize = 330;
 /// Ground cells of field that feed one person for a year, counting fences and furrows.
@@ -40,7 +40,7 @@ impl Settlement {
         self.until_growth = SECONDS_BETWEEN_IDEAS;
         // The first home is the player's to paint.
         if self.homes().next().is_none()
-            || self.work_left() > BUSY * self.villagers.len()
+            || self.work_besides_walls() > BUSY * self.villagers.len()
             || self.stock.wood < 20
             || self.stock.stone < 6
         {
@@ -67,6 +67,14 @@ impl Settlement {
                 return;
             }
         }
+    }
+
+    fn work_besides_walls(&self) -> usize {
+        let sites = self.work.iter().zip(&self.blueprint.sites);
+        sites
+            .filter(|(_, s)| s.kind != SiteKind::Wall)
+            .map(|(w, _)| w.edits.len())
+            .sum()
     }
 
     fn welcome_newcomer(&mut self) {
@@ -276,6 +284,8 @@ impl Settlement {
                 && self.plan.get(*c) == Cell::Empty
                 && !self.plan.is_kept_clear(*c)
                 && !self.world.is_water(*c)
+                // Towers stand a little outside the painted wall.
+                && !self.blueprint.parts.contains_key(&at(*c, self.world.ground(*c) + 2))
                 && (self.world.ground(*c) - floor).abs() <= 3
         })
     }

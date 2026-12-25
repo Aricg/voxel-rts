@@ -52,7 +52,12 @@ pub enum Voxel {
     RoofThatch,
     Ridge,
     Chimney,
+    // Town walls
+    Rampart,
+    // What a fire leaves behind
+    Char,
     // Details
+    Well,
     Lantern,
     Bush,
     Barrel,
@@ -117,6 +122,8 @@ impl Voxel {
                 | StackFood
                 | Hearth
                 | Fire
+                | Well
+                | Char
                 | Bush
                 | Barrel
                 | Boulder
@@ -141,8 +148,25 @@ impl Voxel {
         match self {
             Floor | Timber | Plaster | RoofRed | RoofBrown | RoofSlate | RoofThatch | Ridge
             | Fence => Some(Material::Wood),
-            Foundation | StoneWall | Chimney => Some(Material::Stone),
+            Foundation | StoneWall | Chimney | Rampart | Well => Some(Material::Stone),
             _ => None,
+        }
+    }
+
+    /// How readily the voxel catches fire, from 0 for never to 1.
+    pub fn tinder(self) -> f32 {
+        use Voxel::*;
+        match self {
+            RoofThatch | Straw => 0.9,
+            WheatRipe => 0.8,
+            RoofBrown => 0.6,
+            Needles | Branch | Timber | Ridge | Fence | StackWood | Barrel => 0.5,
+            Trunk | StackFood | Bush => 0.4,
+            Leaves => 0.35,
+            Plaster => 0.3,
+            // Tiles, slates and windows do not burn, but they come down with what holds them.
+            RoofRed | RoofSlate | Glass | Lantern => 0.2,
+            _ => 0.0,
         }
     }
 
@@ -193,6 +217,9 @@ impl Voxel {
             RoofThatch => [204, 164, 84],
             Ridge => [112, 72, 54],
             Chimney => [128, 112, 106],
+            Rampart => [164, 158, 150],
+            Char => [44, 38, 36],
+            Well => [146, 146, 150],
             Lantern => [255, 206, 96],
             Bush => [72, 124, 58],
             Barrel => [138, 92, 54],

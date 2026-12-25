@@ -220,6 +220,77 @@ fn the_same_seed_and_strokes_give_the_same_town() {
     assert_eq!(play(), play());
 }
 
+/// Paints a square ring of wall around the hearth.
+fn ring(t: &mut Settlement, r: i32) {
+    let corners = [ivec2(-r, -r), ivec2(r, -r), ivec2(r, r), ivec2(-r, r)];
+    for i in 0..4 {
+        drag(t, Tool::Wall, 3, corners[i], corners[(i + 1) % 4]);
+    }
+}
+
+fn gates(t: &Settlement) -> Vec<IVec2> {
+    let walls = t
+        .blueprint
+        .sites
+        .iter()
+        .filter(|s| s.kind == SiteKind::Wall);
+    walls.flat_map(|s| s.doors.iter().copied()).collect()
+}
+
+#[test]
+fn a_wall_and_a_path_that_cross_make_a_gate_whichever_comes_first() {
+    for wall_first in [true, false] {
+        let mut t = town();
+        t.stock.stone = 400;
+        for wall in [wall_first, !wall_first] {
+            if wall {
+                drag(&mut t, Tool::Wall, 3, ivec2(-20, -16), ivec2(-20, 16));
+            } else {
+                drag(&mut t, Tool::Path, 3, ivec2(-30, 0), ivec2(-10, 0));
+            }
+        }
+        finish(&mut t);
+        assert_matches_blueprint(&t);
+        assert_eq!(gates(&t).len(), 9);
+        for z in -16..=16 {
+            let c = t.hearth + ivec2(-20, z);
+            let low = t.world.walk(c).floor as i32 == t.world.surface(c);
+            assert_eq!(low, z.abs() <= 1, "at {z}");
+        }
+    }
+}
+
+#[test]
+fn a_ring_wall_that_no_path_crosses_gets_one_gate() {
+    let mut t = town();
+    ring(&mut t, 15);
+    run(&mut t, 0.2);
+    assert_eq!(gates(&t).len(), 9);
+    drag(&mut t, Tool::Path, 3, ivec2(0, 9), ivec2(0, 22));
+    run(&mut t, 0.2);
+    let g = gates(&t);
+    assert_eq!(g.len(), 9, "the path's gate is enough");
+    assert!(g.iter().all(|c| (c.x - t.hearth.x).abs() <= 1));
+}
+
+#[test]
+fn erasing_a_wall_restores_the_meadow() {
+    let mut t = town();
+    t.stock.stone = 200;
+    drag(&mut t, Tool::Wall, 3, ivec2(-20, -8), ivec2(-20, 8));
+    finish(&mut t);
+    drag(&mut t, Tool::Erase, 9, ivec2(-20, -10), ivec2(-20, 10));
+    finish(&mut t);
+    for c in voxel_rts::sim::plan::stamp(t.hearth + ivec2(-20, 0), 27) {
+        if (c.x - t.hearth.x + 20).abs() <= 4 {
+            for y in 5..40 {
+                let p = ivec3(c.x, y, c.y);
+                assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
+            }
+        }
+    }
+}
+
 fn fences(t: &Settlement) -> usize {
     let parts = t.blueprint.parts.values();
     parts.filter(|p| p.voxel == Voxel::Fence).count()

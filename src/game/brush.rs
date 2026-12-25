@@ -12,7 +12,7 @@ use crate::sim::world::{World, in_map};
 #[derive(Resource)]
 pub struct Brush {
     pub tool: Tool,
-    sizes: [i32; 5],
+    sizes: [i32; 7],
     /// Cell under the cursor, if it is over the ground.
     at: Option<IVec2>,
     last: Option<IVec2>,
@@ -25,8 +25,8 @@ impl Brush {
 
     pub fn resize(&mut self, by: i32) {
         let least = match self.tool {
-            Tool::Path | Tool::Farm | Tool::Erase => 1,
             Tool::Home | Tool::Yard => 5,
+            _ => 1,
         };
         let size = &mut self.sizes[self.tool as usize];
         *size = (*size + by).clamp(least, 21);
@@ -42,7 +42,7 @@ struct Ghost;
 pub fn plugin(app: &mut App) {
     app.insert_resource(Brush {
         tool: Tool::Home,
-        sizes: [3, 9, 11, 13, 5],
+        sizes: [3, 9, 11, 13, 3, 3, 5],
         at: None,
         last: None,
     })
@@ -78,6 +78,8 @@ pub fn colour(tool: Tool) -> Color {
         Tool::Home => Color::srgb(0.95, 0.50, 0.36),
         Tool::Yard => Color::srgb(0.42, 0.72, 0.95),
         Tool::Farm => Color::srgb(0.62, 0.80, 0.30),
+        Tool::Wall => Color::srgb(0.74, 0.72, 0.78),
+        Tool::Fire => Color::srgb(1.0, 0.58, 0.12),
         Tool::Erase => Color::srgb(0.95, 0.28, 0.32),
     }
 }
@@ -202,6 +204,7 @@ fn show_unfinished(
             Cell::Home => Tool::Home,
             Cell::Yard => Tool::Yard,
             Cell::Farm => Tool::Farm,
+            Cell::Wall | Cell::Gate => Tool::Wall,
             Cell::Empty => return None,
         };
         Some((c, colour(tool), 0.42))

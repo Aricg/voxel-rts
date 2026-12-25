@@ -1,11 +1,12 @@
 //! An angled camera that circles a point on the ground.
 
+use bevy::camera::RenderTarget;
 use bevy::input::gestures::PinchGesture;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 
 use super::Town;
-use super::options::Options;
+use super::options::{Canvas, Options};
 use crate::sim::SIZE;
 
 const NEAREST: f32 = 28.0;
@@ -43,7 +44,12 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, steer);
 }
 
-fn setup(mut commands: Commands, options: Res<Options>, town: Res<Town>) {
+fn setup(
+    mut commands: Commands,
+    options: Res<Options>,
+    town: Res<Town>,
+    canvas: Option<Res<Canvas>>,
+) {
     let focus = options.focus.unwrap_or(town.0.hearth.as_vec2());
     let (yaw, distance) = options.view.unwrap_or((45.0, 120.0));
     let y = town.0.world.surface(focus.as_ivec2()) as f32;
@@ -52,7 +58,7 @@ fn setup(mut commands: Commands, options: Res<Options>, town: Res<Town>) {
         yaw: yaw.to_radians(),
         distance,
     };
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         // A long lens keeps the toy-town look without losing depth.
         Projection::Perspective(PerspectiveProjection {
@@ -75,6 +81,10 @@ fn setup(mut commands: Commands, options: Res<Options>, town: Res<Town>) {
             now: pose,
         },
     ));
+    if let Some(canvas) = canvas {
+        let target = RenderTarget::Image(canvas.0.clone().into());
+        camera.insert((target, bevy::ui::IsDefaultUiCamera));
+    }
 }
 
 #[expect(

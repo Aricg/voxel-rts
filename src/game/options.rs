@@ -1,6 +1,7 @@
 //! Command line options, mostly for demos and automated screenshots.
 
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
 use crate::sim::plan::{Tool, stroke};
@@ -89,9 +90,29 @@ fn paint_demo(town: &mut Settlement) {
     line(Tool::Home, 9, ivec2(4, 21), ivec2(4, 21));
     line(Tool::Home, 9, ivec2(-22, -6), ivec2(-22, -6));
     line(Tool::Home, 7, ivec2(-22, -22), ivec2(-22, -16));
+    // A ring wall. The streets that cross it get gates.
+    let corners = [
+        ivec2(-32, -29),
+        ivec2(27, -29),
+        ivec2(27, 41),
+        ivec2(-32, 41),
+    ];
+    for (i, from) in corners.into_iter().enumerate() {
+        line(Tool::Wall, 3, from, corners[(i + 1) % 4]);
+    }
 }
 
+/// What a picture for `--shot` is drawn on. Unlike the window, it also works while the display is
+/// asleep or locked.
+#[derive(Resource)]
+pub struct Canvas(pub Handle<Image>);
+
 pub fn plugin(app: &mut App) {
+    if app.world().resource::<Options>().shot.is_some() {
+        let image = Image::new_target_texture(1600, 900, TextureFormat::Bgra8UnormSrgb, None);
+        let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+        app.insert_resource(Canvas(image));
+    }
     app.add_systems(Update, (take_shot, bench));
 }
 
@@ -137,13 +158,20 @@ fn bench(
     exit.write(AppExit::Success);
 }
 
-fn take_shot(mut commands: Commands, options: Res<Options>, mut frames: Local<u32>) {
-    let Some(path) = &options.shot else { return };
+fn take_shot(
+    mut commands: Commands,
+    options: Res<Options>,
+    canvas: Option<Res<Canvas>>,
+    mut frames: Local<u32>,
+) {
+    let (Some(path), Some(canvas)) = (&options.shot, canvas) else {
+        return;
+    };
     *frames += 1;
     // Give meshes, shaders and shadows time to reach the screen.
     if *frames == 60 {
         commands
-            .spawn(Screenshot::primary_window())
+            .spawn(Screenshot::image(canvas.0.clone()))
             .observe(save_to_disk(path.clone()))
             .observe(
                 |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {

@@ -12,6 +12,9 @@ pub enum Cell {
     Home,
     Yard,
     Farm,
+    Wall,
+    /// Where a path runs through a wall.
+    Gate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,6 +23,9 @@ pub enum Tool {
     Home,
     Yard,
     Farm,
+    Wall,
+    /// Sets light to whatever is there. It leaves the plan alone.
+    Fire,
     Erase,
 }
 
@@ -73,8 +79,8 @@ impl Plan {
     ///
     /// Buildings always win over paths, so a path dragged through a house stops at one wall and
     /// carries on from the other. Fields give way to everything: a path cuts a lane through them,
-    /// and they never cover what is already there. Only paths may cross water, where they become
-    /// bridges.
+    /// and they never cover what is already there. A path and a wall that cross make a gate,
+    /// whichever came first. Only paths may cross water, where they become bridges.
     pub fn paint(&mut self, world: &World, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {
@@ -87,6 +93,10 @@ impl Plan {
             let new = match tool {
                 Tool::Erase => Cell::Empty,
                 Tool::Path if matches!(old, Cell::Empty | Cell::Farm) => Cell::Path,
+                Tool::Path if old == Cell::Wall => Cell::Gate,
+                Tool::Wall if world.is_water(c) => old,
+                Tool::Wall if matches!(old, Cell::Empty | Cell::Farm) => Cell::Wall,
+                Tool::Wall if old == Cell::Path => Cell::Gate,
                 Tool::Farm if old == Cell::Empty && !world.is_water(c) => Cell::Farm,
                 Tool::Home if !world.is_water(c) => Cell::Home,
                 Tool::Yard if !world.is_water(c) => Cell::Yard,

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use bevy::math::{IVec2, Vec2, Vec3, ivec2, vec2, vec3};
 
-use super::blueprint::cell_of;
+use super::blueprint::{SiteKind, cell_of};
 use super::voxel::{Material, Voxel};
 use super::world::{WalkKind, World};
 use super::{Edit, STEP, Settlement, VOXELS_PER_LOAD};
@@ -16,6 +16,8 @@ const REACH: i32 = 4;
 const SECONDS_PER_VOXEL: f32 = 0.09;
 /// Units of stock in one harvested load.
 const LOAD: u32 = 5;
+/// Stock that wall builders leave for homes.
+const KEPT_FROM_WALLS: u32 = 8;
 /// Large sites have room for more builders at once.
 const FEWEST_BUILDERS: usize = 4;
 const CELLS_PER_BUILDER: usize = 30;
@@ -272,20 +274,28 @@ impl Settlement {
                 let Some(e) = work.edits.front() else {
                     return false;
                 };
-                let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > 0);
+                let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
+                let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > spare);
                 supplied && self.is_clear(w) && crowd[w] < self.room_for_builders(w)
             })
             .min_by_key(|&w| {
                 // Tilling is quick and crops need the time, so it goes ahead of building.
-                let tilling = matches!(self.work[w].edits[0].voxel, Voxel::Tilled | Voxel::Furrow);
-                (!tilling, (self.work[w].middle - me).length_squared())
+                // Town walls take a lot of stone and can wait until people have homes.
+                let rank = match self.work[w].edits[0].voxel {
+                    Voxel::Tilled | Voxel::Furrow => 0,
+                    _ if self.is_wall(w) => 2,
+                    _ => 1,
+                };
+                (rank, (self.work[w].middle - me).length_squared())
             });
         let Some(w) = best else { return false };
 
         let first = self.work[w].edits[0];
         let material = first.voxel.material();
         let mut edits = VecDeque::new();
-        while edits.len() < VOXELS_PER_LOAD {
+        // Rough stone goes further than carpentry.
+        let load = VOXELS_PER_LOAD * if self.is_wall(w) { 2 } else { 1 };
+        while edits.len() < load {
             match self.work[w].edits.front() {
                 Some(e) if e.voxel.material() == material => {
                     edits.extend(self.work[w].edits.pop_front());
@@ -305,6 +315,11 @@ impl Settlement {
             None => self.villagers[i].activity = Activity::Build,
         }
         true
+    }
+
+    fn is_wall(&self, w: usize) -> bool {
+        let site = self.blueprint.sites.get(w);
+        site.is_some_and(|s| s.kind == SiteKind::Wall)
     }
 
     fn room_for_builders(&self, w: usize) -> usize {

@@ -12,6 +12,7 @@ mod route;
 pub mod season;
 mod villager;
 pub mod voxel;
+mod wall;
 pub mod world;
 
 use std::collections::VecDeque;

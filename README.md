@@ -1,6 +1,6 @@
 # Voxel RTS
 
-Paint paths, homes, yards and fields on a voxel landscape, and a crowd of two-voxel-tall villagers builds
+Paint paths, homes, yards, fields and walls on a voxel landscape, and a crowd of two-voxel-tall villagers builds
 the town to match. Written in Rust with [Bevy](https://bevy.org).
 
 ## Run it
@@ -23,7 +23,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Input | Does |
 | --- | --- |
 | Left-drag | Paint |
-| 1, 2, 3, 4, 5 | Path, homes, yard, farm, erase |
+| 1, 2, 3, 4, 5, 6 | Path, homes, yard, farm, walls, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
 | Q, E or right-drag | Turn |
@@ -47,6 +47,8 @@ unless there is food to spare. A growing town lays out fields of its own when it
 - Drag a path towards a wall, or straight through a house.
 - Drag a path over the lake.
 - Paint a field, then drag a path through it. The fence opens along the lane.
+- Drag a wall across a street, or a street through a wall. Either way it gets a gate.
+- Close a ring of wall with no street through it.
 - Erase part of a house, or a strip the town should leave alone.
 
 ## Where things are
@@ -57,6 +59,7 @@ unless there is food to spare. A growing town lays out fields of its own when it
 | `src/sim/plan.rs` | What has been painted |
 | `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
 | `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
+| `src/sim/wall.rs` | Town walls, towers and gates |
 | `src/sim/farm.rs` | Crops and field work |
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |

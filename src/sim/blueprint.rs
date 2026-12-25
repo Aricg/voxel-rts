@@ -58,6 +58,8 @@ pub enum SiteKind {
     Farm,
     Path,
     Garden,
+    /// One stretch of town wall.
+    Wall,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +110,7 @@ impl Blueprint {
         for cells in connected(&plan.cells_of(Cell::Path).collect::<Vec<_>>()) {
             draft.path(world, cells);
         }
+        draft.walls(world, plan, hearth);
         for cells in connected(&gardens) {
             draft.garden(world, cells);
         }
@@ -118,7 +121,7 @@ impl Blueprint {
     }
 
     /// Adds a voxel unless an earlier rule already claimed the spot.
-    fn put(&mut self, p: IVec3, voxel: Voxel, site: usize, phase: Phase) {
+    pub(super) fn put(&mut self, p: IVec3, voxel: Voxel, site: usize, phase: Phase) {
         self.parts.entry(p).or_insert(Part { voxel, site, phase });
     }
 
@@ -187,7 +190,8 @@ impl Blueprint {
 
         // Eaves hang one voxel out over whatever is next door.
         for c in rim(&cells, &depth) {
-            if plan.get(c) != Cell::Home && world.surface(c) < wall_top {
+            let taken = matches!(plan.get(c), Cell::Home | Cell::Wall | Cell::Gate);
+            if !taken && world.surface(c) < wall_top {
                 self.put(at(c, wall_top), roof, site, Phase::Roof);
             }
         }
@@ -449,7 +453,7 @@ impl Blueprint {
     }
 }
 
-fn at(c: IVec2, y: i32) -> IVec3 {
+pub(super) fn at(c: IVec2, y: i32) -> IVec3 {
     ivec3(c.x, y, c.y)
 }
 
@@ -533,7 +537,7 @@ fn find_doors(plan: &Plan, cells: &[IVec2], depth: &Depth) -> Vec<Door> {
             for step in 1..=DOOR_REACH {
                 match plan.get(c + out * step) {
                     Cell::Path | Cell::Yard | Cell::Farm => return Some(step),
-                    Cell::Home => return None,
+                    Cell::Home | Cell::Wall | Cell::Gate => return None,
                     Cell::Empty => {}
                 }
             }
