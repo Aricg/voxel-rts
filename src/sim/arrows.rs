@@ -5,6 +5,7 @@ use bevy::math::{IVec2, IVec3, Vec3};
 use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
+use super::plan::Cell;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -45,10 +46,13 @@ impl Settlement {
     pub fn is_on_wall(&self, v: &super::Villager) -> bool {
         let c = v.cell();
         v.soldier
-            && v.post == Some(c)
+            && (v.post == Some(c) || v.rally == Some(c))
             && matches!(v.activity, Activity::Idle | Activity::Patrol)
             && v.pos.y > self.world.walk(c).floor as f32 + 0.5
-            && self.teams[v.team].posts.iter().any(|p| p.at == c)
+            && (self.teams[v.team].posts.iter().any(|p| p.at == c)
+                || v.rally.is_some()
+                    && self.plan.get(c) == Cell::Wall
+                    && self.world.walk(c).floor as i32 > self.world.surface(c) + 2)
     }
 
     /// How far arrows fly, in cells. It grows with the aggression, so that soldiers can hit

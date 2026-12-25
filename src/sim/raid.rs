@@ -165,6 +165,7 @@ impl Settlement {
                 let v = &self.villagers[i];
                 v.team == team
                     && v.soldier
+                    && v.rally.is_none()
                     && matches!(v.activity, Activity::Idle | Activity::Patrol)
                     && !self.plan.front.is_off_limits(team, v.cell())
             });

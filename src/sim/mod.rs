@@ -14,6 +14,7 @@ pub mod front;
 mod growth;
 pub mod plan;
 mod raid;
+mod rally;
 mod rival;
 mod rng;
 mod route;
@@ -35,6 +36,7 @@ use climb::Rings;
 use farm::Fields;
 use fire::Fires;
 use plan::{Cell, Plan, Tool};
+use rally::Spot;
 use rival::Brain;
 use rng::Rng;
 pub use rng::{fbm, hash};
@@ -125,6 +127,8 @@ pub struct Team {
     pub soldier_share: u32,
     /// Where soldiers stand, the nearest to the front line first.
     pub posts: Vec<Post>,
+    /// Cells painted red, where soldiers line up instead.
+    pub rally: Vec<Spot>,
     /// Food brought in since the start of the year.
     pub harvested: u32,
     /// People killed by the other town's soldiers.
@@ -154,6 +158,7 @@ impl Team {
             growing: true,
             soldier_share: 0,
             posts: Vec::new(),
+            rally: Vec::new(),
             harvested: 0,
             lost: 0,
             salvage: Stock::default(),
@@ -196,6 +201,7 @@ pub struct Settlement {
     since_replan: f32,
     until_inspection: f32,
     until_look: f32,
+    until_roll_call: f32,
     next_id: u32,
     /// Who was killed during this step.
     dying: Vec<u32>,
@@ -245,6 +251,7 @@ impl Settlement {
             since_replan: 0.0,
             until_inspection: 0.0,
             until_look: 0.0,
+            until_roll_call: 0.0,
             next_id: 0,
             dying: Vec::new(),
             arrows: Vec::new(),
@@ -297,6 +304,13 @@ impl Settlement {
             self.set_alight(&cells);
             return false;
         }
+        if tool == Tool::Rally {
+            self.paint_rally(team, cells, centre);
+            return false;
+        }
+        if tool == Tool::Erase {
+            self.erase_rally(team, centre, size);
+        }
         let changed = self.plan.paint(&self.world, team, tool, &cells);
         self.replan |= changed;
         changed
@@ -311,6 +325,7 @@ impl Settlement {
         }
         self.tick_posts();
         self.muster();
+        self.tick_rally();
         self.tick_combat();
         for i in 0..self.villagers.len() {
             self.tick_villager(i);

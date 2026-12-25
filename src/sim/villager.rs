@@ -73,6 +73,8 @@ pub struct Villager {
     pub soldier: bool,
     /// The spot on a wall that a soldier has claimed.
     pub post: Option<IVec2>,
+    /// Their place in the line that the town's leader painted, which goes before any post.
+    pub rally: Option<IVec2>,
     /// When a soldier on a wall may shoot again.
     pub(super) next_shot: f32,
     /// Middle of the soles, in voxel units.
@@ -112,6 +114,7 @@ impl Villager {
             team,
             soldier: false,
             post: None,
+            rally: None,
             next_shot: 0.0,
             pos,
             previous: pos,
@@ -339,7 +342,8 @@ impl Settlement {
     }
 
     /// Sets off towards a cell. Returns false if there is no need to walk, or no way there.
-    /// Soldiers never cross the front line, except to reach a wall of their own and to come back.
+    /// Soldiers never cross the front line, except to line up or to reach a wall of their own, and to
+    /// come back.
     pub(super) fn send(&mut self, i: usize, goal: IVec2, reach: i32) -> bool {
         let start = self.villagers[i].cell();
         let Villager { team, soldier, .. } = self.villagers[i];
@@ -364,6 +368,10 @@ impl Settlement {
     }
 
     fn choose(&mut self, i: usize) {
+        // Those in the line hold it, even while the town burns.
+        if self.villagers[i].rally.is_some() && self.line_up(i) {
+            return;
+        }
         if self.take_fire_work(i) {
             return;
         }

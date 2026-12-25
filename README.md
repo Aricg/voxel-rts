@@ -29,7 +29,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | First slider, top left | Share people out between workers and soldiers |
 | Second slider, top left | How far past the front line soldiers attack |
 | Third slider, top left | Most people per town, to find out when the game slows down |
-| 1, 2, 3, 4, 5, 6, 7 | Path, homes, storage, farm, walls, fire, erase |
+| 1, 2, 3, 4, 5, 6, 7, 8 | Path, homes, storage, farm, walls, fire, erase, rally |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
 | Q, E or right-drag | Turn |
@@ -129,6 +129,20 @@ carry a fire further. Town walls do not burn.
 
 Within 32 voxels of their own hearth people and buildings are safe, wherever the line is.
 
+## The rally line
+
+Paint with the red **Rally** brush and your soldiers line up on it, on either side of the front line.
+You have one voxel of paint for each soldier, and the panel shows how much is used. It goes on open
+ground, paths and your own walls, but not on water, in homes or on the other town's walls. Soldiers left
+over keep to the walls. If a soldier dies the paint stays, and the next one fills the gap.
+
+Those in the line attack anyone from the other town within ten voxels of their place, then return to
+it. They do not leave it for fires or raids. Nobody attacks within 32 voxels of the other town's
+hearth, except to defend themselves.
+
+Erase the paint and they go back to the walls. A stroke of the eraser that begins on red takes off only
+red, so the buildings beside it are safe.
+
 ## The rival
 
 You lead the blue town in the west and the computer leads the red one in the east. Each has its own
@@ -218,6 +232,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/climb.rs` | Which side of a wall is its back |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
+| `src/sim/rally.rs` | The red line that soldiers form up on |
 | `src/sim/arrows.rs` | Whom soldiers on walls shoot at, and arrows in the air |
 | `src/sim/raid.rs` | Which buildings soldiers burn down |
 | `src/sim/combat.rs` | Whom soldiers attack, and what is erased once it has burnt down |

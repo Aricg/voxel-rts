@@ -22,7 +22,7 @@ const SHORT: Color = Color::srgb(1.0, 0.70, 0.32);
 const FULL: Color = Color::srgb(1.0, 0.36, 0.32);
 const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
 
-const TOOLS: [(Tool, &str, KeyCode); 7] = [
+const TOOLS: [(Tool, &str, KeyCode); 8] = [
     (Tool::Path, "1  Path", KeyCode::Digit1),
     (Tool::Home, "2  Homes", KeyCode::Digit2),
     (Tool::Yard, "3  Storage", KeyCode::Digit3),
@@ -30,6 +30,7 @@ const TOOLS: [(Tool, &str, KeyCode); 7] = [
     (Tool::Wall, "5  Walls", KeyCode::Digit5),
     (Tool::Fire, "6  Fire", KeyCode::Digit6),
     (Tool::Erase, "7  Erase", KeyCode::Digit7),
+    (Tool::Rally, "8  Rally", KeyCode::Digit8),
 ];
 
 #[derive(Component)]
@@ -635,6 +636,10 @@ fn show_settings(
         "{date}\n{speed}, {growth}{accidents}, brush {}, {work}",
         brush.size()
     );
+    let painted = t.teams[PLAYER].rally.len();
+    if painted > 0 || brush.tool == Tool::Rally {
+        line += &format!("\nRally {painted}/{}", t.soldiers_wanted(PLAYER));
+    }
     if t.teams.len() > RIVAL {
         line += &format!("\nRival: {}", summary(t, RIVAL));
         line += &format!("\nYou hold {}% of the land", t.plan.front.share());

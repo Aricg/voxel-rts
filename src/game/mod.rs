@@ -9,6 +9,7 @@ mod hud;
 pub mod mesher;
 mod options;
 mod people;
+mod rally;
 mod seasons;
 mod terrain;
 
@@ -92,6 +93,7 @@ pub fn run() -> AppExit {
             arrows::plugin,
             flames::plugin,
             front::plugin,
+            rally::plugin,
             brush::plugin,
             hud::plugin,
             options::plugin,

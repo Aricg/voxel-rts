@@ -33,6 +33,8 @@ pub enum Tool {
     /// Sets light to whatever is there. It leaves the plan alone.
     Fire,
     Erase,
+    /// Marks where soldiers line up. It leaves the plan alone.
+    Rally,
 }
 
 /// What a building remembers when it grows or merges with a neighbour.
@@ -117,6 +119,7 @@ impl Plan {
     pub fn takes_brush(&self, team: TeamId, tool: Tool, c: IVec2) -> bool {
         match tool {
             Tool::Fire => self.is_home_ground(team, c),
+            Tool::Rally => true,
             _ => self.is_open_to(team, c),
         }
     }
@@ -149,7 +152,7 @@ impl Plan {
             let old = self.cells[i];
             let new = match tool {
                 Tool::Erase => Cell::Empty,
-                Tool::Fire => old,
+                Tool::Fire | Tool::Rally => old,
                 Tool::Path if matches!(old, Cell::Wall | Cell::Gate) => Cell::Gate,
                 Tool::Path => Cell::Path,
                 _ if world.is_water(c) => old,

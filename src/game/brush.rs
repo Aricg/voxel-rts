@@ -13,10 +13,12 @@ use crate::sim::world::{World, in_map};
 #[derive(Resource)]
 pub struct Brush {
     pub tool: Tool,
-    sizes: [i32; 7],
+    sizes: [i32; 8],
     /// Cell under the cursor, if it is over the ground.
     at: Option<IVec2>,
     last: Option<IVec2>,
+    /// Whether this stroke began by erasing red paint, and so leaves buildings alone.
+    only_rally: bool,
 }
 
 impl Brush {
@@ -43,9 +45,10 @@ struct Ghost;
 pub fn plugin(app: &mut App) {
     app.insert_resource(Brush {
         tool: Tool::Home,
-        sizes: [3, 9, 11, 13, 3, 3, 5],
+        sizes: [3, 9, 11, 13, 3, 3, 5, 1],
         at: None,
         last: None,
+        only_rally: false,
     })
     .add_systems(Startup, setup)
     .add_systems(Update, (aim, paint, show_preview, show_unfinished).chain());
@@ -81,7 +84,8 @@ pub fn colour(tool: Tool) -> Color {
         Tool::Farm => Color::srgb(0.62, 0.80, 0.30),
         Tool::Wall => Color::srgb(0.74, 0.72, 0.78),
         Tool::Fire => Color::srgb(1.0, 0.58, 0.12),
-        Tool::Erase => Color::srgb(0.95, 0.28, 0.32),
+        Tool::Erase => Color::srgb(0.98, 0.72, 0.80),
+        Tool::Rally => Color::srgb(1.0, 0.03, 0.03),
     }
 }
 
@@ -137,6 +141,11 @@ fn aim(
 fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut town: ResMut<Town>) {
     if mouse.just_pressed(MouseButton::Left) {
         brush.last = brush.at;
+        brush.only_rally = brush.tool == Tool::Erase
+            && brush.at.is_some_and(|c| {
+                let mut under = stamp(c, brush.size()).into_iter();
+                under.any(|q| town.0.is_rally(PLAYER, q))
+            });
     } else if !mouse.pressed(MouseButton::Left) {
         brush.last = None;
     }
@@ -148,7 +157,11 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
         return;
     }
     for c in stroke(from, to) {
-        town.0.paint(PLAYER, brush.tool, c, brush.size());
+        if brush.only_rally {
+            town.0.erase_rally(PLAYER, c, brush.size());
+        } else {
+            town.0.paint(PLAYER, brush.tool, c, brush.size());
+        }
     }
     brush.last = Some(to);
 }
@@ -170,17 +183,23 @@ fn show_preview(
     town: Res<Town>,
     mut meshes: ResMut<Assets<Mesh>>,
     preview: Single<Entity, With<Preview>>,
-    mut shown: Local<Option<(IVec2, Tool, i32)>>,
+    mut shown: Local<Option<(IVec2, Tool, i32, bool)>>,
 ) {
-    let wanted = brush.at.map(|c| (c, brush.tool, brush.size()));
+    // The rally brush runs dry once there is a cell for every soldier.
+    let dry = brush.tool == Tool::Rally && town.0.rally_room(PLAYER) == 0;
+    let wanted = brush.at.map(|c| (c, brush.tool, brush.size(), dry));
     if *shown == wanted {
         return;
     }
     *shown = wanted;
-    let mesh = wanted.and_then(|(c, tool, size)| {
+    let mesh = wanted.and_then(|(c, tool, size, dry)| {
         let cells = stamp(c, size).into_iter().map(|q| {
             // Ground too close to the other team's cannot be painted.
-            if town.0.plan.takes_brush(PLAYER, tool, q) {
+            let takes = match tool {
+                Tool::Rally => !dry && town.0.can_rally(PLAYER, q),
+                _ => town.0.plan.takes_brush(PLAYER, tool, q),
+            };
+            if takes {
                 (q, colour(tool), 0.55)
             } else {
                 (q, Color::BLACK, 0.35)

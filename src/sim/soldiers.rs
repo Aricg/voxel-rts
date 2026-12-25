@@ -80,14 +80,19 @@ impl Settlement {
                         );
                         v.team == team && v.soldier != enlist && (free || !enlist)
                     })
-                    .min_by_key(|&i| match self.villagers[i].activity {
-                        Activity::Idle | Activity::Wander | Activity::Patrol => 0,
-                        Activity::Gather { .. } => 1,
-                        _ => 2,
+                    .min_by_key(|&i| {
+                        let v = &self.villagers[i];
+                        let busy = match v.activity {
+                            Activity::Idle | Activity::Wander | Activity::Patrol => 0,
+                            Activity::Gather { .. } => 1,
+                            _ => 2,
+                        };
+                        (v.rally.is_some(), busy)
                     });
                 let Some(i) = next else { break };
                 self.villagers[i].soldier = enlist;
                 self.villagers[i].post = None;
+                self.villagers[i].rally = None;
                 self.call_off(i);
                 serving = if enlist { serving + 1 } else { serving - 1 };
             }
@@ -137,9 +142,12 @@ impl Settlement {
         open.chain(held).collect()
     }
 
-    /// Whether a soldier is on the way to a wall of their own across the front line, or on it.
+    /// Whether a soldier may cross the front line: to line up, or to a wall of their own over there.
     pub(super) fn is_bound_across(&self, i: usize) -> bool {
         let v = &self.villagers[i];
+        if v.rally.is_some() {
+            return true;
+        }
         let posts = &self.teams[v.team].posts;
         v.activity == Activity::Patrol
             && v.post.is_some()

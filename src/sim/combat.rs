@@ -78,7 +78,9 @@ impl Settlement {
         let intrudes = || {
             let c = v.cell();
             !self.is_haven(v.team, c)
-                && (!self.is_over_the_line(team, c) || self.is_hunted(team, c))
+                && (!self.is_over_the_line(team, c)
+                    || self.is_hunted(team, c)
+                    || self.is_near_rally(team, c))
         };
         v.team != team
             && v.activity != Activity::Flee
@@ -139,10 +141,15 @@ impl Settlement {
                         let v = &self.villagers[i];
                         // Those across the line defend only themselves and the wall they are on,
                         // and nobody else crosses the line to help them.
-                        let meets = (threat || !self.is_over_the_line(team, v.cell()))
+                        let guards = (threat || !self.is_over_the_line(team, v.cell()))
                             && self.is_across(team, v.cell()) == across
                             && (!across || (v.cell() - at).abs().max_element() <= MEETS);
+                        let meets = match v.rally {
+                            Some(_) => self.lunges_at(v, at, threat),
+                            None => guards,
+                        };
                         let snipes = from_afar
+                            && v.rally.is_none()
                             && !matches!(v.activity, Activity::Raid { .. })
                             && !self.plan.front.is_off_limits(team, v.cell());
                         // Whoever can shoot them stays up on the wall.
@@ -175,13 +182,18 @@ impl Settlement {
             return;
         };
         let (me, at) = (self.villagers[i].cell(), self.villagers[e].cell());
+        let lines_up = self.villagers[i].rally.is_some();
+        if lines_up && !self.lunges_at(&self.villagers[i], at, self.threatens(team, e)) {
+            self.villagers[i].drop_everything();
+            return;
+        }
         // Whoever is across the line already, on the way to a wall, fights those close by there.
         let near = if self.plan.front.is_off_limits(team, me) {
             MEETS
         } else {
             SPEAR
         };
-        if (at - me).abs().max_element() > near && self.is_sniped(team, at) {
+        if !lines_up && (at - me).abs().max_element() > near && self.is_sniped(team, at) {
             self.snipe(i, e);
             return;
         }

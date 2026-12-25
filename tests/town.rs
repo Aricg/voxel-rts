@@ -1466,3 +1466,32 @@ fn walls_are_climbed_only_from_the_back() {
         assert!(!t.world.is_front(c - side * 2, c - side), "{side}");
     }
 }
+
+#[test]
+fn soldiers_line_up_on_red_paint_and_go_back_when_it_is_erased() {
+    let mut t = garrison();
+    let soldiers = t.soldiers_wanted(PLAYER);
+    // Well past the front line, and longer than there are soldiers.
+    let from = ivec2(front_line(&t) + 30, t.teams[PLAYER].hearth.y - 80);
+    for c in stroke(from, from + ivec2(0, 30)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    let line: Vec<IVec2> = t.teams[PLAYER].rally.iter().map(|s| s.at).collect();
+    assert_eq!(line.len(), soldiers);
+    assert_eq!(t.rally_room(PLAYER), 0);
+    let on_it = |t: &Settlement| {
+        let there = line.iter();
+        let there = there.filter(|c| t.people(PLAYER).any(|v| v.soldier && v.cell() == **c));
+        there.count()
+    };
+    run(&mut t, 90.0);
+    assert_eq!(on_it(&t), soldiers);
+
+    t.erase_rally(PLAYER, from + ivec2(0, 15), 41);
+    assert!(t.teams[PLAYER].rally.is_empty());
+    run(&mut t, 90.0);
+    assert_eq!(on_it(&t), 0);
+    assert!(t.people(PLAYER).any(|v| t.is_on_wall(v)));
+    let home = |v: &voxel_rts::sim::Villager| t.plan.front.side(v.cell()) == Some(PLAYER);
+    assert!(t.people(PLAYER).filter(|v| v.soldier).all(home));
+}
