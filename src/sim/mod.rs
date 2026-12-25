@@ -13,6 +13,7 @@ mod rival;
 mod rng;
 mod route;
 pub mod season;
+mod soldiers;
 mod villager;
 pub mod voxel;
 mod wall;
@@ -105,6 +106,8 @@ pub struct Team {
     pub stock: Stock,
     /// Whether the town may add to its plan by itself.
     pub growing: bool,
+    /// Percentage of the town's people who are soldiers instead of workers.
+    pub soldier_share: u32,
     /// Food brought in since the start of the year.
     pub harvested: u32,
     /// Part of a unit of food that has been eaten already.
@@ -128,6 +131,7 @@ impl Team {
                 food: 40,
             },
             growing: true,
+            soldier_share: 0,
             harvested: 0,
             eaten: 0.0,
             piles: Vec::new(),
@@ -221,7 +225,8 @@ impl Settlement {
     }
 
     /// Paints with a team's brush, and says whether the plan changed. The rules catch up on the
-    /// next step. This is the only way anyone leads a town, whether a person or the computer.
+    /// next step. Apart from the settings in [`Team`], this is the only way anyone leads a town,
+    /// whether a person or the computer.
     pub fn paint(&mut self, team: TeamId, tool: Tool, centre: IVec2, size: i32) -> bool {
         let mut cells = plan::stamp(centre, size);
         if tool == Tool::Fire {
@@ -241,6 +246,7 @@ impl Settlement {
         if self.replan && self.since_replan > 0.1 {
             self.redraw();
         }
+        self.muster();
         for i in 0..self.villagers.len() {
             self.tick_villager(i);
         }

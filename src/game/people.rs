@@ -21,7 +21,11 @@ const SKIN: [[u8; 3]; 4] = [
 const HAIR: [[u8; 3]; 4] = [[62, 44, 34], [128, 78, 42], [206, 164, 88], [40, 38, 42]];
 
 #[derive(Component)]
-struct Person(usize);
+struct Person {
+    id: usize,
+    /// Whether they are drawn as a soldier.
+    soldier: bool,
+}
 
 #[derive(Component)]
 struct Load(usize);
@@ -38,7 +42,7 @@ struct Loads {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup)
-        .add_systems(Update, (welcome, pose, show_loads).chain());
+        .add_systems(Update, (welcome, dress, pose, show_loads).chain());
 }
 
 fn setup(
@@ -64,8 +68,9 @@ fn setup(
     });
 }
 
-/// Two voxels tall: legs and tunic in the lower one, the head in the upper one.
-fn figure(team: TeamId, look: u32) -> Mesh {
+/// Two voxels tall: legs and tunic in the lower one, the head in the upper one. Soldiers add a
+/// helmet with a crest, a shield and a spear.
+fn figure(team: TeamId, look: u32, soldier: bool) -> Mesh {
     let of = |table: &[[u8; 3]], n: u32| {
         [linear(table[n as usize % table.len()])
             .extend(1.0)
@@ -88,11 +93,25 @@ fn figure(team: TeamId, look: u32) -> Mesh {
         [0.64, 0.58, 0.64],
         of(&SKIN, look / 7),
     );
-    part(
-        [-0.36, 1.66, -0.36],
-        [0.72, 0.30, 0.72],
-        of(&HAIR, look / 31),
-    );
+    if soldier {
+        let steel = of(&[[186, 192, 204]], 0);
+        let crest = of(&TUNICS[team], 2);
+        part([-0.40, 1.50, -0.40], [0.80, 0.46, 0.80], steel);
+        part([-0.08, 1.96, -0.40], [0.16, 0.26, 0.80], crest);
+        part([-0.54, 0.42, -0.10], [0.14, 0.74, 0.62], crest);
+        part(
+            [0.44, 0.0, 0.14],
+            [0.12, 2.50, 0.12],
+            of(&[[116, 78, 46]], 0),
+        );
+        part([0.40, 2.50, 0.10], [0.20, 0.44, 0.20], steel);
+    } else {
+        part(
+            [-0.36, 1.66, -0.36],
+            [0.72, 0.30, 0.72],
+            of(&HAIR, look / 31),
+        );
+    }
     out.build()
 }
 
@@ -111,8 +130,11 @@ fn welcome(
         .skip(people.iter().len())
     {
         commands.spawn((
-            Person(i),
-            Mesh3d(meshes.add(figure(villager.team, villager.look))),
+            Person {
+                id: i,
+                soldier: villager.soldier,
+            },
+            Mesh3d(meshes.add(figure(villager.team, villager.look, villager.soldier))),
             MeshMaterial3d(loads.skin.clone()),
             Transform::default(),
             children![(
@@ -127,6 +149,21 @@ fn welcome(
     }
 }
 
+/// Changes someone's outfit when they become a soldier or go back to work.
+fn dress(
+    town: Res<Town>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut people: Query<(&mut Person, &mut Mesh3d)>,
+) {
+    for (mut person, mut mesh) in &mut people {
+        let v = &town.0.villagers[person.id];
+        if person.soldier != v.soldier {
+            person.soldier = v.soldier;
+            mesh.0 = meshes.add(figure(v.team, v.look, v.soldier));
+        }
+    }
+}
+
 fn pose(
     time: Res<Time>,
     clock: Res<Clock>,
@@ -135,10 +172,10 @@ fn pose(
 ) {
     let t = time.elapsed_secs();
     for (person, mut transform) in &mut people {
-        let v = &town.0.villagers[person.0];
+        let v = &town.0.villagers[person.id];
         let mut p = v.previous.lerp(v.pos, clock.blend());
         let moving = v.pos.distance_squared(v.previous) > 1e-5;
-        let beat = t * clock.speed as f32 + person.0 as f32 * 0.7;
+        let beat = t * clock.speed as f32 + person.id as f32 * 0.7;
         let mut lean = 0.0;
         if clock.paused {
             // Hold still.

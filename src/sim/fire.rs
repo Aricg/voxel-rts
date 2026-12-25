@@ -519,18 +519,9 @@ impl Settlement {
     /// Calls people off anything that can wait.
     fn raise_alarm(&mut self, team: TeamId) {
         for i in 0..self.villagers.len() {
-            if self.villagers[i].team != team {
-                continue;
+            if self.villagers[i].team == team {
+                self.call_off(i);
             }
-            match self.villagers[i].activity {
-                Activity::Gather { deposit } => {
-                    let d = &mut self.world.deposits[deposit];
-                    d.claimed = d.claimed.saturating_sub(1);
-                }
-                Activity::Wander => {}
-                _ => continue,
-            }
-            self.villagers[i].drop_everything();
         }
     }
 

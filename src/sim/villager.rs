@@ -45,11 +45,15 @@ pub enum Activity {
     Douse,
     /// Nothing to do, so taking a stroll.
     Wander,
+    /// Walking the rounds as a soldier, then standing guard for a moment.
+    Patrol,
 }
 
 #[derive(Clone, Debug)]
 pub struct Villager {
     pub team: TeamId,
+    /// Soldiers leave the town's work to others, but still help put out fires.
+    pub soldier: bool,
     /// Middle of the soles, in voxel units.
     pub pos: Vec3,
     pub previous: Vec3,
@@ -66,7 +70,7 @@ pub struct Villager {
     load: u32,
     /// Whether they carry a full bucket.
     pub bucket: bool,
-    /// The flames and the water a firefighter has in mind.
+    /// The flames and the water a firefighter has in mind. A soldier on guard looks at the first.
     pub(super) target: IVec2,
     pub(super) water: IVec2,
     /// Picks clothes and hair.
@@ -82,6 +86,7 @@ impl Villager {
         let pos = foot(world, c);
         Self {
             team,
+            soldier: false,
             pos,
             previous: pos,
             facing: Vec2::Y,
@@ -133,6 +138,13 @@ impl Villager {
         self.bucket = false;
         self.route.clear();
         self.timer = 0.0;
+    }
+
+    /// Takes up a post for a while, looking towards a cell if there is one to watch.
+    pub(super) fn stand_guard(&mut self, watch: Option<IVec2>, seconds: f32) {
+        self.activity = Activity::Patrol;
+        self.target = watch.unwrap_or(self.target);
+        self.timer = seconds;
     }
 
     pub(super) fn carry_home(&mut self, material: Material, load: u32) {
@@ -236,6 +248,14 @@ impl Settlement {
                     v.activity = Activity::Idle;
                 }
             }
+            Activity::Patrol => {
+                let v = &mut self.villagers[i];
+                v.face(v.target);
+                v.timer -= STEP;
+                if v.timer <= 0.0 {
+                    v.activity = Activity::Idle;
+                }
+            }
         }
     }
 
@@ -258,6 +278,10 @@ impl Settlement {
         if self.take_fire_work(i) {
             return;
         }
+        if self.villagers[i].soldier {
+            self.patrol(i);
+            return;
+        }
         // Fields cannot wait, so they come next.
         if self.take_field_work(i) {
             return;
@@ -265,7 +289,7 @@ impl Settlement {
         let team = self.villagers[i].team;
         let builders = self.people(team).filter(|v| !v.edits.is_empty()).count();
         // Keep some people gathering, or a big plan would stall when the yard runs dry.
-        let enough = (self.population(team) * 2).div_ceil(3);
+        let enough = (self.workers(team) * 2).div_ceil(3);
         if builders < enough && self.take_job(i) {
             return;
         }

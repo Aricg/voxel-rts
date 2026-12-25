@@ -86,7 +86,7 @@ impl Settlement {
             .filter(|(_, s)| s.team == team && s.kind != SiteKind::Wall)
             .map(|(w, _)| w.edits.len())
             .sum();
-        left > BUSY * self.population(team)
+        left > BUSY * self.workers(team)
     }
 
     /// Whether there is enough in the yards to begin something new.

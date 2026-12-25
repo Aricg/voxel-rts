@@ -6,7 +6,7 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
-use voxel_rts::sim::{PLAYER, RIVAL, STEP, Settlement};
+use voxel_rts::sim::{Activity, PLAYER, RIVAL, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -633,4 +633,37 @@ fn a_game_against_the_rival_can_be_replayed() {
         (t.teams[RIVAL].stock, feet, t.blueprint.parts.len())
     };
     assert_eq!(play(), play());
+}
+
+#[test]
+fn soldiers_leave_the_work_to_others_until_they_are_sent_back() {
+    let mut t = town();
+    let serving = |t: &Settlement| t.people(PLAYER).filter(|v| v.soldier).count();
+    run(&mut t, 5.0);
+    assert_eq!(serving(&t), 0, "everyone starts as a worker");
+
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 0.1);
+    assert_eq!(serving(&t), 3);
+
+    t.teams[PLAYER].soldier_share = 100;
+    run(&mut t, 60.0);
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
+    run(&mut t, 1.0);
+    let (stock, left) = (t.teams[PLAYER].stock, t.work_left());
+    run(&mut t, 60.0);
+    assert_eq!((t.teams[PLAYER].stock, t.work_left()), (stock, left));
+    for v in t.people(PLAYER) {
+        assert_eq!(v.activity, Activity::Patrol);
+        let out = (v.cell() - t.teams[PLAYER].hearth).abs().max_element();
+        assert!((6..70).contains(&out), "{out} voxels from the hearth");
+    }
+
+    t.teams[PLAYER].soldier_share = 0;
+    finish(&mut t);
+    assert_eq!(serving(&t), 0);
+    assert_matches_blueprint(&t);
+    // Trees that people were called away from can still be cut.
+    let claimed: u32 = t.world.deposits.iter().map(|d| d.claimed as u32).sum();
+    assert!(claimed as usize <= t.population(PLAYER), "{claimed} claims");
 }

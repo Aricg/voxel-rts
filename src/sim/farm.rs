@@ -191,8 +191,8 @@ impl Settlement {
         let today = self.calendar();
         // Sowing leaves most people free to build, but at harvest nearly everyone helps.
         let hands = match (today.is_sowing_time(), today.is_harvest_time()) {
-            (true, _) => self.population(team).div_ceil(3),
-            (_, true) => (self.population(team) * 2).div_ceil(3),
+            (true, _) => self.workers(team).div_ceil(3),
+            (_, true) => (self.workers(team) * 2).div_ceil(3),
             _ => return false,
         };
         let busy = self.people(team).filter(|v| v.is_farming()).count();

@@ -14,6 +14,7 @@ cargo run -- --solo             # a map to yourself
 cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
+cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on patrol
 cargo test                      # building rules and villagers, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 ```
@@ -25,6 +26,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Input | Does |
 | --- | --- |
 | Left-drag | Paint |
+| Slider, top left | Share people out between workers and soldiers |
 | 1, 2, 3, 4, 5, 6, 7 | Path, homes, yard, farm, walls, fire, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
@@ -33,6 +35,15 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Space, F | Pause, change speed |
 | G | Turn the town's own growth on or off |
 | H | Turn accidental fires on or off |
+
+## Soldiers
+
+The slider starts at 0%, with everyone a worker. Moving it turns that share of your people into
+soldiers at once, and moving it back returns them to work. Someone who is building, farming or
+carrying a load finishes that first. The share also holds as the town grows.
+
+Soldiers do not gather, build or farm. They walk rounds just outside the town, and still run for
+water when there is a fire. They have nobody to fight yet, and the rival keeps none.
 
 ## The rival
 
@@ -98,6 +109,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/fire.rs` | How fire spreads, and the bucket brigade |
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
+| `src/sim/soldiers.rs` | Who serves as a soldier, and their rounds |
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/rival.rs` | The rules the computer paints by |
 | `src/game/` | Window, camera, brush, meshes and toolbar |

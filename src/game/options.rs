@@ -15,6 +15,7 @@ Usage: voxel-rts [options]
   --demo                Start with a small village already painted
   --skip <seconds>      Let the town run this long before the window opens
   --fire <seconds>      Then set light to a home and let it burn this long
+  --soldiers <percent>  Share of your people who start as soldiers (default 0)
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
   --shot <file.png>     Save a picture and quit
@@ -28,6 +29,7 @@ pub struct Options {
     demo: bool,
     skip: f32,
     fire: Option<f32>,
+    soldiers: u32,
     shot: Option<String>,
     pub bench: Option<f32>,
     pub no_vsync: bool,
@@ -56,6 +58,7 @@ impl Options {
                 "--demo" => out.demo = true,
                 "--skip" => out.skip = number(value()?)?,
                 "--fire" => out.fire = Some(number(value()?)?),
+                "--soldiers" => out.soldiers = number(value()?)?.clamp(0.0, 100.0) as u32,
                 "--view" => out.view = Some((number(value()?)?, number(value()?)?)),
                 "--focus" => out.focus = Some(vec2(number(value()?)?, number(value()?)?)),
                 "--shot" => out.shot = Some(value()?),
@@ -78,6 +81,7 @@ impl Options {
         if self.demo {
             paint_demo(&mut town);
         }
+        town.teams[PLAYER].soldier_share = self.soldiers;
         for _ in 0..(self.skip / STEP) as u32 {
             town.tick();
         }
