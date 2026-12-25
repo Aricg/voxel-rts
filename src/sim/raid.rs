@@ -27,8 +27,7 @@ struct Target {
 }
 
 impl Settlement {
-    /// Buildings of other towns that soldiers of a team are to burn down, or have burnt down but
-    /// not cleared away yet.
+    /// Buildings of other towns that soldiers of a team are to burn down.
     fn raid_targets(&self, team: TeamId) -> Vec<Target> {
         let sites = self.blueprint.sites.iter().enumerate();
         let wanted: HashSet<usize> = sites
@@ -58,7 +57,9 @@ impl Settlement {
                 }
             }
         }
-        let targets = standing.into_iter();
+        let targets = standing
+            .into_iter()
+            .filter(|(_, timber)| !timber.is_empty());
         let mut targets: Vec<Target> = targets
             .map(|(site, timber)| Target { site, timber })
             .collect();
@@ -68,7 +69,7 @@ impl Settlement {
 
     /// Whether a building stands where a team's soldiers do not put up with it: on their own side,
     /// or with any part of it near enough past the line.
-    pub(super) fn is_raidable(&self, team: TeamId, site: usize) -> bool {
+    fn is_raidable(&self, team: TeamId, site: usize) -> bool {
         let mut cells = self.blueprint.sites[site].cells.iter();
         !self.is_across(team, self.work[site].middle) || cells.any(|c| self.is_hunted(team, *c))
     }

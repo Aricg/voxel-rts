@@ -1,10 +1,11 @@
 //! Fighting: soldiers go after anyone from another town on their own side of the front line, shoot at
-//! those a little way past it, and clear away what the other town has painted near them but not built yet.
+//! those a little way past it, and clear away what they have burnt down.
 
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
 
-use super::blueprint::{SiteKind, cell_of};
+use super::blueprint::SiteKind;
+use super::plan::stamp;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -16,14 +17,14 @@ const SPEAR: i32 = 2;
 const SECONDS_PER_BLOW: f32 = 0.8;
 /// The chance that a blow kills. Whoever survives one runs home.
 const DEADLY: f32 = 0.5;
-/// A soldier this near to a site that nobody has begun to build erases it.
-const CLEARS: i32 = 10;
+/// How far soldiers across the front line go to meet an enemy, in cells.
+const MEETS: i32 = 10;
 /// A home or storage that soldiers burn down is a ruin once this share of what burns is gone.
 const RUINED: f32 = 0.75;
-/// How many seconds a building past the line counts as hit by a burning arrow.
+/// How many seconds a building counts as hit by a burning arrow.
 const SMOULDERS: f32 = 120.0;
-/// Nobody is attacked, or has plans erased, this near to their own hearth, wherever the line is, so that a town which
-/// has lost all its land can still begin again.
+/// Nobody is attacked, or has buildings burnt, this near to their own hearth, wherever the line is,
+/// so that a town which has lost all its land can still begin again.
 const HAVEN: i32 = 32;
 
 impl Settlement {
@@ -68,7 +69,7 @@ impl Settlement {
         // Buildings go first, or people about past the line would keep every soldier busy.
         self.raid();
         self.call_to_arms();
-        self.clear_zones();
+        self.clear_ruins();
     }
 
     /// Whether soldiers of a team may attack someone. People who are running away are let go.
@@ -140,7 +141,7 @@ impl Settlement {
                         // and nobody else crosses the line to help them.
                         let meets = (threat || !self.is_over_the_line(team, v.cell()))
                             && self.is_across(team, v.cell()) == across
-                            && (!across || (v.cell() - at).abs().max_element() <= CLEARS);
+                            && (!across || (v.cell() - at).abs().max_element() <= MEETS);
                         let snipes = from_afar
                             && !matches!(v.activity, Activity::Raid { .. })
                             && !self.plan.front.is_off_limits(team, v.cell());
@@ -176,7 +177,7 @@ impl Settlement {
         let (me, at) = (self.villagers[i].cell(), self.villagers[e].cell());
         // Whoever is across the line already, on the way to a wall, fights those close by there.
         let near = if self.plan.front.is_off_limits(team, me) {
-            CLEARS
+            MEETS
         } else {
             SPEAR
         };
@@ -265,84 +266,47 @@ impl Settlement {
         self.villagers[i].drop_load();
     }
 
-    /// Erases the other town's sites near soldiers, unless something stands there already. Homes
-    /// and storage that soldiers may burn down also go once most of what burns is gone.
-    fn clear_zones(&mut self) {
+    /// Erases homes and storage that burning arrows have hit once most of what burns is gone, so
+    /// that nobody rebuilds them. Soldiers erase nothing just by being near.
+    fn clear_ruins(&mut self) {
         let now = self.elapsed;
         self.torched.retain(|_, hit| now - *hit < SMOULDERS);
-        for team in 0..self.teams.len() {
-            let guards: Vec<IVec2> = self
-                .people(team)
-                .filter(|v| v.soldier)
-                .map(|v| v.cell())
-                .filter(|c| !self.is_over_the_line(team, *c))
-                .collect();
-            if guards.is_empty() {
-                continue;
+        if self.torched.is_empty() {
+            return;
+        }
+        // An arrow may have hit the eaves, which stick out.
+        let hit = self.torched.keys().flat_map(|c| stamp(*c, 3));
+        let hit: HashSet<IVec2> = hit.collect();
+        let sites = self.blueprint.sites.iter().enumerate();
+        let suspects: HashSet<usize> = sites
+            .filter(|(_, s)| {
+                matches!(s.kind, SiteKind::Home | SiteKind::Yard)
+                    && s.cells.iter().any(|c| hit.contains(c))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // How much there should be of each site that burns, and how much there is.
+        let mut timber: HashMap<usize, (usize, usize)> = HashMap::default();
+        for (&at, part) in &self.blueprint.parts {
+            if suspects.contains(&part.site) && part.voxel.tinder() > 0.0 {
+                let (wanted, stands) = timber.entry(part.site).or_default();
+                *wanted += 1;
+                *stands += usize::from(self.world.get(at) == part.voxel);
             }
-            let in_range = |c: &IVec2| guards.iter().any(|g| self.is_in_range(*g, *c));
-            let watched = |c: &IVec2| {
-                let near = |g: &IVec2| (*g - *c).abs().max_element() <= CLEARS;
-                guards.iter().any(near)
-            };
-            let sites = self.blueprint.sites.iter().enumerate();
-            let suspects: HashSet<usize> = sites
-                .filter(|(_, s)| s.team != team && s.cells.iter().any(in_range))
-                .map(|(i, _)| i)
-                .collect();
-            if suspects.is_empty() {
-                continue;
+        }
+        let mut doomed: Vec<IVec2> = Vec::new();
+        for (i, (wanted, stands)) in timber {
+            if stands as f32 <= wanted as f32 * (1.0 - RUINED) {
+                doomed.extend(&self.blueprint.sites[i].cells);
             }
-            let mut begun: HashSet<usize> = HashSet::default();
-            // How much there should be of each site that burns, and how much there is.
-            let mut timber: HashMap<usize, (usize, usize)> = HashMap::default();
-            let mut built: HashSet<IVec2> = HashSet::default();
-            for (&at, part) in &self.blueprint.parts {
-                if suspects.contains(&part.site) && part.voxel.tinder() > 0.0 {
-                    let (wanted, stands) = timber.entry(part.site).or_default();
-                    *wanted += 1;
-                    *stands += usize::from(self.world.get(at) == part.voxel);
-                }
-                if suspects.contains(&part.site)
-                    && !part.voxel.is_air()
-                    && self.world.get(at) == part.voxel
-                    && self.world.natural(at) != part.voxel
-                {
-                    begun.insert(part.site);
-                    built.insert(cell_of(at));
-                }
-            }
-            let mut doomed: Vec<IVec2> = Vec::new();
-            for &i in &suspects {
-                let site = &self.blueprint.sites[i];
-                // Streets join up into one long site, so those go bit by bit.
-                if matches!(site.kind, SiteKind::Path | SiteKind::Garden) {
-                    let cells = site.cells.iter().copied();
-                    doomed.extend(cells.filter(|c| watched(c) && !built.contains(c)));
-                    continue;
-                }
-                let (wanted, stands) = timber.get(&i).copied().unwrap_or_default();
-                let is_ruin = matches!(site.kind, SiteKind::Home | SiteKind::Yard)
-                    && stands as f32 <= wanted as f32 * (1.0 - RUINED)
-                    && self.is_raidable(team, i)
-                    // Past the line it takes a hit first, or plans would vanish from afar.
-                    && (!self.is_across(team, self.work[i].middle)
-                        || site.cells.iter().any(|c| self.torched.contains_key(c)));
-                if begun.contains(&i) && is_ruin
-                    || !begun.contains(&i) && site.cells.iter().any(watched)
-                {
-                    doomed.extend(&site.cells);
-                }
-            }
-            // The foot of a tower may stand on ground that nobody painted.
-            doomed.retain(|c| {
-                let owner = self.plan.owner(*c);
-                owner.is_some_and(|t| t != team && !self.is_haven(t, *c))
-            });
-            if !doomed.is_empty() {
-                self.plan.clear(&doomed);
-                self.replan = true;
-            }
+        }
+        doomed.retain(|c| {
+            let owner = self.plan.owner(*c);
+            owner.is_some_and(|t| !self.is_haven(t, *c))
+        });
+        if !doomed.is_empty() {
+            self.plan.clear(&doomed);
+            self.replan = true;
         }
     }
 

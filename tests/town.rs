@@ -918,6 +918,8 @@ fn soldiers_move_to_the_wall_nearest_the_front_line() {
     t.teams[PLAYER].growing = false;
     t.fires.accidents = false;
     t.teams[PLAYER].soldier_share = 50;
+    // Nobody is to leave the wall to shoot across the line.
+    t.aggression = 0;
     let hearth = t.teams[PLAYER].hearth;
     // The rival is to the east, so a wall in the west only serves until there is a closer one.
     for (x, side) in [(-20, -1), (18, 1)] {
@@ -981,7 +983,7 @@ fn garrison() -> Settlement {
 }
 
 #[test]
-fn soldiers_go_after_builders_on_their_side_and_erase_the_plans() {
+fn soldiers_go_after_builders_on_their_side_and_leave_the_plans() {
     let mut t = garrison();
     // Room for a home on the player's side, some way behind the line.
     let site = ivec2(front_line(&t) - 24, t.teams[PLAYER].hearth.y - 80);
@@ -997,7 +999,7 @@ fn soldiers_go_after_builders_on_their_side_and_erase_the_plans() {
     }
     assert!(fought);
     assert_eq!(t.teams[PLAYER].lost, 0);
-    assert_eq!(t.plan.get(site), Cell::Empty, "the plan is gone");
+    assert_eq!(t.plan.owner(site), Some(RIVAL), "the plan is gone");
     // Nothing stays claimed by the dead, and the survivors carry on.
     let claimed: u32 = t.world.deposits.iter().map(|d| d.claimed).sum();
     let gathering = |v: &&voxel_rts::sim::Villager| matches!(v.activity, Activity::Gather { .. });
@@ -1149,11 +1151,11 @@ fn soldiers_man_a_wall_across_the_front_line() {
     };
     assert!(on_it(&t) > 0, "nobody went");
 
-    // Soldiers up there erase what is painted beside the wall.
+    // What is painted beside the wall stays, even with soldiers up there.
     let plan = at + ivec2(9, 0);
     assert!(t.paint(RIVAL, Tool::Path, plan, 1));
     run(&mut t, 2.0);
-    assert_eq!(t.plan.get(plan), Cell::Empty);
+    assert_eq!(t.plan.get(plan), Cell::Path);
 
     // They come back once it is gone.
     for c in stroke(at - ivec2(0, 9), at + ivec2(0, 9)) {
