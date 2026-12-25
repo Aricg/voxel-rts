@@ -19,7 +19,7 @@ fn main() {
     }
     t.paint(PLAYER, Tool::Home, c + ivec2(-20, 20), 9);
     println!(
-        "minute  team    people  beds  homes  cells  storeys  fields  walls  wood  stone  food  to build  season"
+        "minute  team    people  beds  homes  cells  storeys  fields  walls  wood  stone  food  to build  land  season"
     );
     for minute in 1..=30 {
         for _ in 0..(60.0 / STEP) as u32 {
@@ -34,8 +34,10 @@ fn main() {
                 mine.map(|s| s.cells.len()).sum()
             };
             let stock = t.teams[team].stock;
+            let ours = t.plan.front.share();
+            let land = if team == PLAYER { ours } else { 100 - ours };
             println!(
-                "{minute:>6}  {name:<6}  {:>6}  {:>4}  {:>5}  {cells:>5}  {tallest:>7}  {:>6}  {:>5}  {:>4}  {:>5}  {:>4}  {:>8}  {}",
+                "{minute:>6}  {name:<6}  {:>6}  {:>4}  {:>5}  {cells:>5}  {tallest:>7}  {:>6}  {:>5}  {:>4}  {:>5}  {:>4}  {:>8}  {land:>3}%  {}",
                 t.population(team),
                 t.beds(team),
                 t.homes_of(team).count(),

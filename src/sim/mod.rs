@@ -7,6 +7,7 @@
 pub mod blueprint;
 pub mod farm;
 pub mod fire;
+pub mod front;
 mod growth;
 pub mod plan;
 mod rival;
@@ -212,6 +213,7 @@ impl Settlement {
             }
         }
         s.redraw();
+        s.survey();
         s.show_stock();
         for (team, hearth) in hearths.iter().enumerate() {
             for i in 0..START_VILLAGERS {
@@ -255,6 +257,7 @@ impl Settlement {
         self.tick_fields();
         self.eat();
         self.regrow_trees();
+        self.tick_front();
         self.tick_growth();
         self.tick_rivals();
     }

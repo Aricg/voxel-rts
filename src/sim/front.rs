@@ -1,0 +1,159 @@
+//! The front line: where the pull of one town's buildings balances the other's.
+//!
+//! The idea and the curve come from TacticalBlocksMk2, where soldiers do the pulling. Here only
+//! wood and stone that stands in homes, yards and town walls counts, so the line moves as towns
+//! build and burn, and never because somebody walked past.
+
+use bevy::math::{IVec2, IVec3, Vec2, Vec3Swizzles, vec2};
+
+use super::blueprint::SiteKind;
+use super::voxel::Material;
+use super::world::SIZE;
+use super::{PLAYER, STEP, Settlement, TeamId};
+
+/// Voxels between the points where the pull is worked out. In between it is interpolated.
+const SPACING: i32 = 4;
+/// Buildings pull from the middle of squares this wide. Twice the spacing, so that every distance
+/// is a whole number of steps and can be looked up.
+const BLOCK: i32 = SPACING * 2;
+const BLOCKS: i32 = SIZE.x / BLOCK;
+const POINTS: i32 = SIZE.x / SPACING + 1;
+const _: () = assert!(SIZE.x == SIZE.z && SIZE.x % BLOCK == 0);
+
+/// How far a building's pull would reach if the curve had no tail: half the map.
+const REACH: f32 = SIZE.x as f32 / 2.0;
+/// Where the tail takes over, in the same proportion as in TacticalBlocksMk2.
+const JOIN: f32 = REACH * 105.0 / 220.0;
+const WOOD: u32 = 1;
+const STONE: u32 = 2;
+/// What a town's hearth counts for by itself, so a town in ruins can still begin again.
+const HEARTH: u32 = 60;
+const SECONDS_BETWEEN_SURVEYS: f32 = 1.0;
+
+/// Share of a building's weight that is felt at a distance: `(1 - d / reach)²` close by, then a
+/// tail that carries on at the same slope and never quite ends, so the line has no gaps.
+fn pull(d: f32) -> f32 {
+    let near = |d: f32| (1.0 - d / REACH).powi(2);
+    if d <= JOIN {
+        return near(d);
+    }
+    let scale = 3.0 * JOIN * (REACH - JOIN);
+    near(JOIN) * (scale / (scale + d * d - JOIN * JOIN)).powi(3)
+}
+
+#[derive(Default)]
+pub struct Front {
+    /// Weight of the buildings in each block of the map, for each team.
+    weights: Vec<Vec<u32>>,
+    /// The player's pull minus the rival's at each point. Empty while there is only one town.
+    balance: Vec<f32>,
+    /// [`pull`] at every whole number of steps along X and Z.
+    table: Vec<f32>,
+    /// Goes up whenever the line may have moved.
+    pub revision: u64,
+    until_survey: f32,
+}
+
+impl Front {
+    fn update(&mut self, weights: Vec<Vec<u32>>) {
+        if weights == self.weights {
+            return;
+        }
+        self.weights = weights;
+        self.revision += 1;
+        if self.table.is_empty() {
+            let steps =
+                (0..POINTS * POINTS).map(|i| vec2((i % POINTS) as f32, (i / POINTS) as f32));
+            self.table = steps.map(|s| pull(s.length() * SPACING as f32)).collect();
+        }
+        let mut sources: Vec<(i32, i32, f32)> = Vec::new();
+        for (team, weights) in self.weights.iter().enumerate() {
+            let sign = if team == PLAYER { 1.0 } else { -1.0 };
+            for (i, &w) in weights.iter().enumerate().filter(|(_, w)| **w > 0) {
+                let i = i as i32;
+                sources.push((i % BLOCKS * 2 + 1, i / BLOCKS * 2 + 1, sign * w as f32));
+            }
+        }
+        self.balance.clear();
+        for z in 0..POINTS {
+            for x in 0..POINTS {
+                let felt = |(sx, sz, w): &(i32, i32, f32)| {
+                    w * self.table[((z - sz).abs() * POINTS + (x - sx).abs()) as usize]
+                };
+                self.balance.push(sources.iter().map(felt).sum());
+            }
+        }
+    }
+
+    /// The balance at a spot on the ground: above zero on the player's side.
+    fn at(&self, p: Vec2) -> f32 {
+        let p = (p / SPACING as f32).clamp(Vec2::ZERO, Vec2::splat(POINTS as f32 - 1.001));
+        let (lo, part) = (p.floor().as_ivec2(), p.fract());
+        let point = |x: i32, z: i32| self.balance[((lo.y + z) * POINTS + lo.x + x) as usize];
+        let along = |z: i32| point(0, z) + (point(1, z) - point(0, z)) * part.x;
+        along(0) + (along(1) - along(0)) * part.y
+    }
+
+    /// The team on whose side of the line a cell lies. `None` while there is only one town.
+    pub fn side(&self, c: IVec2) -> Option<TeamId> {
+        if self.balance.is_empty() {
+            return None;
+        }
+        let ours = self.at(c.as_vec2() + 0.5) > 0.0;
+        Some(if ours { PLAYER } else { super::RIVAL })
+    }
+
+    /// Roughly how many voxels a cell is from the line, wherever the line is close.
+    pub fn distance(&self, c: IVec2) -> f32 {
+        if self.balance.is_empty() {
+            return f32::INFINITY;
+        }
+        let p = c.as_vec2() + 0.5;
+        let step = SPACING as f32 / 2.0;
+        let slope = |d: Vec2| (self.at(p + d) - self.at(p - d)) / (2.0 * step);
+        let slope = vec2(slope(vec2(step, 0.0)), slope(vec2(0.0, step))).length();
+        self.at(p).abs() / slope.max(f32::EPSILON)
+    }
+
+    /// Percentage of the map on the player's side.
+    pub fn share(&self) -> usize {
+        let ours = self.balance.iter().filter(|b| **b > 0.0).count();
+        ours * 100 / self.balance.len().max(1)
+    }
+}
+
+impl Settlement {
+    pub(super) fn tick_front(&mut self) {
+        self.plan.front.until_survey -= STEP;
+        if self.plan.front.until_survey <= 0.0 {
+            self.survey();
+        }
+    }
+
+    /// Weighs what is standing in each town and draws the front line again.
+    pub(super) fn survey(&mut self) {
+        self.plan.front.until_survey = SECONDS_BETWEEN_SURVEYS;
+        if self.teams.len() < 2 {
+            return;
+        }
+        let block = |c: IVec2| (c.y / BLOCK * BLOCKS + c.x / BLOCK) as usize;
+        let mut weights = vec![vec![0; (BLOCKS * BLOCKS) as usize]; self.teams.len()];
+        for (team, weights) in self.teams.iter().zip(&mut weights) {
+            weights[block(team.hearth)] += HEARTH;
+        }
+        for (at, part) in &self.blueprint.parts {
+            let at: IVec3 = *at;
+            let site = &self.blueprint.sites[part.site];
+            let counts = matches!(site.kind, SiteKind::Home | SiteKind::Yard | SiteKind::Wall);
+            let weight = match part.voxel.material() {
+                Some(Material::Wood) => WOOD,
+                Some(Material::Stone) => STONE,
+                _ => continue,
+            };
+            if counts && self.world.get(at) == part.voxel {
+                weights[site.team][block(at.xz())] += weight;
+            }
+        }
+        self.plan.front.update(weights);
+    }
+}

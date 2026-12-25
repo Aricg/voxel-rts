@@ -3,6 +3,7 @@
 use bevy::math::{IVec2, ivec2};
 
 use super::TeamId;
+use super::front::Front;
 use super::world::{CELLS, World, cell_index, in_map};
 
 /// Open ground that always stays between two teams. It is wider than the reach of any building
@@ -52,6 +53,8 @@ pub struct Plan {
     owner: Vec<Option<u8>>,
     /// Cells a team erased, one bit per team. That town does not grow back into them by itself.
     kept_clear: Vec<u8>,
+    /// Whose side of the map each cell is on.
+    pub front: Front,
 }
 
 impl Default for Plan {
@@ -61,6 +64,7 @@ impl Default for Plan {
             memory: vec![Memory::default(); CELLS],
             owner: vec![None; CELLS],
             kept_clear: vec![0; CELLS],
+            front: Front::default(),
         }
     }
 }
@@ -94,9 +98,11 @@ impl Plan {
         owner.map(TeamId::from)
     }
 
-    /// Whether a team may paint here, which it may not on or right next to another team's ground.
+    /// Whether a team may paint here: on its own side of the front line, or on ground it painted
+    /// before the line moved, and never on or right next to another team's ground.
     pub fn is_open_to(&self, team: TeamId, c: IVec2) -> bool {
-        stamp(c, BORDER * 2 + 1)
+        let ours = self.front.side(c).is_none_or(|t| t == team) || self.owner(c) == Some(team);
+        ours && stamp(c, BORDER * 2 + 1)
             .into_iter()
             .all(|q| self.owner(q).is_none_or(|o| o == team))
     }
@@ -112,7 +118,7 @@ impl Plan {
     /// carries on from the other. Fields give way to everything: a path cuts a lane through them,
     /// and they never cover what is already there. A path and a wall that cross make a gate,
     /// whichever came first. Only paths may cross water, where they become bridges. Nothing
-    /// changes on or right beside another team's ground.
+    /// changes where [`Plan::is_open_to`] says no.
     pub fn paint(&mut self, world: &World, team: TeamId, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {

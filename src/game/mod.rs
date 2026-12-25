@@ -3,6 +3,7 @@
 mod brush;
 mod camera;
 mod flames;
+mod front;
 mod hud;
 pub mod mesher;
 mod options;
@@ -78,6 +79,7 @@ pub fn run() -> AppExit {
             seasons::plugin,
             people::plugin,
             flames::plugin,
+            front::plugin,
             brush::plugin,
             hud::plugin,
             options::plugin,

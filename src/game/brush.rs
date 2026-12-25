@@ -154,7 +154,7 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
 }
 
 /// A sheet of tinted squares lying just above the ground.
-fn sheet(world: &World, cells: impl Iterator<Item = (IVec2, Color, f32)>) -> Option<Mesh> {
+pub fn sheet(world: &World, cells: impl Iterator<Item = (IVec2, Color, f32)>) -> Option<Mesh> {
     let mut out = MeshParts::default();
     for (c, colour, alpha) in cells {
         let y = world.surface(c) as f32 + 1.06;
@@ -179,7 +179,7 @@ fn show_preview(
     *shown = wanted;
     let mesh = wanted.and_then(|(c, tool, size)| {
         let cells = stamp(c, size).into_iter().map(|q| {
-            // Ground that belongs to the other team, or lies too close to it, cannot be painted.
+            // Ground past the front line, or too close to the other team's, cannot be painted.
             if town.0.plan.is_open_to(PLAYER, q) {
                 (q, colour(tool), 0.55)
             } else {

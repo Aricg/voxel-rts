@@ -50,9 +50,9 @@ water when there is a fire. They have nobody to fight yet, and the rival keeps n
 You lead the blue town in the west and the computer leads the red one in the east. Each has its own
 villagers, stores and buildings, and both cut the same trees and boulders.
 
-Ground belongs to whoever paints it first. Nobody can paint or erase on the other town's ground or
-within four voxels of it, and the brush preview turns dark there. The fire brush does not work there
-either, but the wind may still carry a fire across.
+Each town can only paint on its own side of the front line, and never within four voxels of the
+other's ground. The brush preview turns dark where you cannot paint. The fire brush does not work
+there either, but the wind may still carry a fire across.
 
 The rival paints with the same brushes as you. Every six seconds it follows the first of these rules
 that applies:
@@ -65,6 +65,18 @@ that applies:
 6. Two dozen people or more and stone to spare: paint a wall around the town.
 
 It is peaceful for now.
+
+## The front line
+
+The white line on the ground is where the pull of the two towns balances, an idea and a curve taken
+from TacticalBlocksMk2. Every voxel of wood in a standing home, yard or town wall pulls with a weight
+of 1 and every voxel of stone with 2. The pull is strongest close by and fades with distance, first
+as `(1 - distance / 128)²` and further out along a tail that never quite reaches zero. Adding up
+each town's pull gives every spot on the map to the stronger one.
+
+So the line moves about once a second as buildings go up, burn or come down. Plans, paths, fields,
+stores and people do not count. Ground you painted before the line passed over it stays yours, and
+your people still finish and repair what is there, but you cannot add to it.
 
 ## The year
 
@@ -111,6 +123,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and their rounds |
 | `src/sim/growth.rs` | How a town spreads by itself |
+| `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |
 | `src/sim/rival.rs` | The rules the computer paints by |
 | `src/game/` | Window, camera, brush, meshes and toolbar |
 

@@ -6,7 +6,7 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
-use voxel_rts::sim::{Activity, PLAYER, RIVAL, STEP, Settlement};
+use voxel_rts::sim::{Activity, PLAYER, RIVAL, SIZE, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -593,9 +593,82 @@ fn neither_team_can_paint_on_or_against_the_others_ground() {
     }
     t.paint(PLAYER, Tool::Fire, c, 15);
     assert!(t.fires.is_empty());
-    assert!(t.paint(PLAYER, Tool::Path, c - ivec2(12, 0), 1));
-    assert_eq!(t.plan.owner(c - ivec2(12, 0)), Some(PLAYER));
-    assert!(!t.paint(RIVAL, Tool::Erase, c - ivec2(12, 0), 1));
+    // Open ground on the rival's side of the front line is the rival's as well.
+    let open = c - ivec2(20, 0);
+    assert!(!t.paint(PLAYER, Tool::Path, open, 1));
+    assert!(t.paint(RIVAL, Tool::Path, open, 1));
+    assert_eq!(t.plan.owner(open), Some(RIVAL));
+}
+
+/// How far east the player's side reaches, level with the hearths.
+fn front_line(t: &Settlement) -> i32 {
+    let row = t.teams[PLAYER].hearth.y;
+    let ours = |x: &i32| t.plan.front.side(ivec2(*x, row)) == Some(PLAYER);
+    (t.teams[PLAYER].hearth.x..SIZE.x).take_while(ours).count() as i32 + t.teams[PLAYER].hearth.x
+}
+
+#[test]
+fn buildings_push_the_front_line_and_plans_and_people_do_not() {
+    let mut t = rivals();
+    t.teams[RIVAL].growing = false;
+    // Nobody is left to build for the rival, so only the player's town changes.
+    t.villagers.retain(|v| v.team == PLAYER);
+    run(&mut t, 2.0);
+    let start = front_line(&t);
+    assert!((start - SIZE.x / 2).abs() < 12, "starts at {start}");
+
+    let home = t.teams[PLAYER].hearth + ivec2(20, 0);
+    t.paint(PLAYER, Tool::Home, home, 11);
+    let people = t.villagers.clone();
+    t.villagers.clear();
+    run(&mut t, 2.0);
+    assert_eq!(front_line(&t), start, "a plan is not a building");
+
+    t.villagers = people;
+    for _ in 0..600 {
+        t.villagers.retain(|v| v.team == PLAYER);
+        run(&mut t, 1.0);
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+    }
+    run(&mut t, 2.0);
+    let built = front_line(&t);
+    assert!(built > start, "moved from {start} to {built}");
+
+    t.paint(PLAYER, Tool::Erase, home, 13);
+    for _ in 0..600 {
+        t.villagers.retain(|v| v.team == PLAYER);
+        run(&mut t, 1.0);
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+    }
+    run(&mut t, 2.0);
+    assert_eq!(front_line(&t), start, "the line falls back with the home");
+}
+
+#[test]
+fn a_town_keeps_ground_that_the_front_line_has_passed() {
+    let mut t = rivals();
+    t.teams[RIVAL].growing = false;
+    let edge = ivec2(front_line(&t) - 2, t.teams[PLAYER].hearth.y);
+    assert!(t.paint(PLAYER, Tool::Path, edge, 1));
+    // A block of homes on the other side pushes the line back over the path.
+    let homes = ivec2(t.teams[RIVAL].hearth.x - 24, edge.y);
+    t.paint(RIVAL, Tool::Home, homes, 15);
+    t.villagers.retain(|v| v.team == RIVAL);
+    for _ in 0..900 {
+        if t.plan.front.side(edge) == Some(RIVAL) {
+            break;
+        }
+        run(&mut t, 1.0);
+    }
+    assert_eq!(t.plan.front.side(edge), Some(RIVAL));
+    assert_eq!(t.plan.owner(edge), Some(PLAYER));
+    assert!(!t.paint(PLAYER, Tool::Path, edge + ivec2(1, 0), 1));
+    assert!(!t.paint(RIVAL, Tool::Path, edge + ivec2(1, 0), 1));
+    assert!(t.paint(PLAYER, Tool::Erase, edge, 1));
 }
 
 #[test]

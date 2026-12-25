@@ -373,6 +373,7 @@ fn show_numbers(
     );
     if t.teams.len() > RIVAL {
         line += &format!("\nRival: {}", summary(t, RIVAL));
+        line += &format!("\nYou hold {}% of the land", t.plan.front.share());
     }
     if let Some(report) = t.fire_report() {
         line += &format!("\n{report}");
