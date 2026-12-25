@@ -30,9 +30,6 @@ const MEETS: i32 = 10;
 const RUINED: f32 = 0.75;
 /// How many seconds a building counts as hit by a burning arrow.
 const SMOULDERS: f32 = 120.0;
-/// Nobody is attacked, or has buildings burnt, this near to their own hearth, wherever the line is,
-/// so that a town which has lost all its land can still begin again.
-const HAVEN: i32 = 32;
 
 impl Settlement {
     /// Whether a cell belongs to another town, by the front line or by a finished building there.
@@ -50,9 +47,7 @@ impl Settlement {
     /// Whether a team's people have nothing to fear from the other town's soldiers at a cell.
     pub(super) fn is_safe(&self, team: TeamId, c: IVec2) -> bool {
         let reach = self.aggression as i32;
-        self.is_haven(team, c)
-            || !self.is_over_the_line(team, c)
-                && (reach == 0 || !self.plan.front.is_within(c, reach))
+        !self.is_over_the_line(team, c) && (reach == 0 || !self.plan.front.is_within(c, reach))
     }
 
     /// Whether a team's soldiers attack whatever is at a cell because of their aggression: on their
@@ -60,10 +55,6 @@ impl Settlement {
     pub(super) fn is_hunted(&self, team: TeamId, c: IVec2) -> bool {
         let reach = self.aggression as i32;
         reach > 0 && (!self.is_across(team, c) || self.plan.front.is_within(c, reach))
-    }
-
-    pub(super) fn is_haven(&self, team: TeamId, c: IVec2) -> bool {
-        (c - self.teams[team].hearth).abs().max_element() <= HAVEN
     }
 
     pub(super) fn tick_combat(&mut self) {
@@ -84,16 +75,15 @@ impl Settlement {
         let v = &self.villagers[enemy];
         let intrudes = || {
             let c = v.cell();
-            !self.is_haven(v.team, c)
-                && (!self.is_over_the_line(team, c)
-                    || self.is_hunted(team, c)
-                    || self.is_near_rally(team, c))
+            !self.is_over_the_line(team, c)
+                || self.is_hunted(team, c)
+                || self.is_near_rally(team, c)
         };
         // Walls are stormed only from behind: on the soldiers' own side of the line, or by those who
         // line up there.
         let storms = || {
             let c = v.cell();
-            !self.is_haven(v.team, c) && (!self.is_across(team, c) || self.is_near_rally(team, c))
+            !self.is_across(team, c) || self.is_near_rally(team, c)
         };
         v.team != team
             && v.activity != Activity::Flee
@@ -350,10 +340,6 @@ impl Settlement {
                 doomed.extend(&self.blueprint.sites[i].cells);
             }
         }
-        doomed.retain(|c| {
-            let owner = self.plan.owner(*c);
-            owner.is_some_and(|t| !self.is_haven(t, *c))
-        });
         if !doomed.is_empty() {
             self.plan.clear(&doomed);
             self.replan = true;

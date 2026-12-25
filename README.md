@@ -132,10 +132,13 @@ wall within 16 voxels shoot fire arrows from there, and otherwise two walk up an
 arrows have hit a building and three quarters of what burns is gone, the rest is erased, so it is not
 rebuilt. Nothing else erases what a town has painted, however near the soldiers are.
 
+Unless the aggression is 0, soldiers who stand guard or hold a rally line also shoot fire arrows at any
+home or storage in range of where they are, however far past the line it is.
+
 They hold their fire within eight voxels of your own homes, storage and fields, but trees may still
 carry a fire further. Town walls do not burn.
 
-Within 32 voxels of their own hearth people and buildings are safe, wherever the line is.
+Nothing is protected, not even the storage a town began with, so a town can be wiped out.
 
 ## The rally line
 
@@ -145,8 +148,7 @@ ground, paths and your own walls, but not on water, in homes or on the other tow
 over keep to the walls. If a soldier dies the paint stays, and the next one fills the gap.
 
 Those in the line attack anyone from the other town within ten voxels of their place, then return to
-it. They do not leave it for fires or raids. Nobody attacks within 32 voxels of the other town's
-hearth, except to defend themselves.
+it. They do not leave it for fires or raids, but shoot fire arrows at buildings from where they stand.
 
 Erase the paint and they go back to the walls. A stroke of the eraser that begins on red takes off only
 red, so the buildings beside it are safe.

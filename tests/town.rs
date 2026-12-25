@@ -963,12 +963,14 @@ fn a_growing_town_leaves_finished_homes_alone() {
     }
 }
 
-/// Two quiet towns, the player's with a wall towards the rival and half its people on it.
+/// Two quiet towns, the player's with a wall towards the rival and half its people on it. Soldiers
+/// leave whatever is past the front line alone.
 fn garrison() -> Settlement {
     let mut t = Settlement::with_rival(7);
     t.teams[PLAYER].growing = false;
     t.teams[RIVAL].growing = false;
     t.fires.accidents = false;
+    t.aggression = 0;
     drag(&mut t, Tool::Wall, 3, ivec2(18, -6), ivec2(18, 6));
     for _ in 0..600 {
         run(&mut t, 1.0);
@@ -1070,24 +1072,6 @@ fn soldiers_stay_on_their_side_and_leave_what_is_built() {
     t.teams[PLAYER].soldier_share = 50;
     run(&mut t, 30.0);
     assert_eq!(t.plan.get(path), Cell::Path);
-}
-
-#[test]
-fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
-    let mut t = rivals();
-    // Left alone this long, the rival has soldiers and holds even the player's hearth.
-    run(&mut t, 1200.0);
-    let hearth = t.teams[PLAYER].hearth;
-    assert_eq!(t.plan.front.pull_side(hearth), Some(RIVAL));
-    assert!(t.people(RIVAL).any(|v| v.soldier));
-    t.villagers.retain(|v| v.team != PLAYER);
-    run(&mut t, 90.0);
-    assert!(t.population(PLAYER) > 2);
-    let home = hearth - ivec2(20, 0);
-    t.paint(PLAYER, Tool::Home, home, 9);
-    run(&mut t, 240.0);
-    assert_eq!(t.plan.get(home), Cell::Home);
-    assert!(t.beds(PLAYER) > 6, "the home was built");
 }
 
 #[test]
@@ -1312,7 +1296,6 @@ fn soldiers_fight_back_across_the_front_line() {
 #[test]
 fn aggression_burns_down_homes_past_the_front_line() {
     let mut t = garrison();
-    t.aggression = 0;
     // The line passes this spot while the rival grows.
     let at = t.teams[PLAYER].hearth + ivec2(115, -60);
     rival_home(&mut t, at);
@@ -1345,6 +1328,60 @@ fn aggression_burns_down_homes_past_the_front_line() {
     }
     assert!(burning, "no fire arrows");
     assert_eq!(t.plan.get(at), Cell::Empty, "still there");
+}
+
+#[test]
+fn soldiers_in_the_red_line_burn_any_home_in_range() {
+    let mut t = garrison();
+    // Far past the front line, and right beside the rival's first storage.
+    let at = t.teams[RIVAL].hearth - ivec2(0, 24);
+    rival_home(&mut t, at);
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 2.0);
+    for c in stroke(at - ivec2(4, 16), at + ivec2(4, -16)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    run(&mut t, 1.0);
+    let in_line = |v: &voxel_rts::sim::Villager| v.rally == Some(v.cell());
+    for _ in 0..180 {
+        run(&mut t, 1.0);
+        if t.people(PLAYER).filter(|v| v.soldier).all(in_line) {
+            break;
+        }
+    }
+    assert!(t.people(PLAYER).any(in_line));
+    for _ in 0..10 * 30 {
+        t.tick();
+        assert!(!t.arrows(0.0).any(|a| a.2), "burnt without aggression");
+    }
+    t.aggression = 1;
+    let mut burning = false;
+    for _ in 0..300 * 30 {
+        // Nobody puts the fire out.
+        t.villagers.retain(|v| v.team == PLAYER);
+        t.tick();
+        burning |= t.arrows(0.0).any(|a| a.2);
+        if t.plan.get(at) == Cell::Empty {
+            break;
+        }
+    }
+    assert!(burning, "no fire arrows");
+    assert_eq!(t.plan.get(at), Cell::Empty, "still there");
+}
+
+#[test]
+fn the_game_goes_on_when_a_town_is_wiped_out() {
+    for loser in [PLAYER, RIVAL] {
+        let mut t = garrison();
+        let hearth = t.teams[loser].hearth;
+        t.villagers.retain(|v| v.team != loser);
+        t.paint(loser, Tool::Erase, hearth, 41);
+        run(&mut t, 120.0);
+        assert_eq!(t.plan.get(hearth), Cell::Empty);
+        let winner = PLAYER + RIVAL - loser;
+        assert!(t.population(winner) > 0);
+        assert!(t.people(winner).any(|v| v.pos != v.previous));
+    }
 }
 
 #[test]
@@ -1538,6 +1575,9 @@ fn gates_open_only_for_their_own_town() {
     run(&mut t, 2.0);
     let hearth = t.teams[PLAYER].hearth;
     let inside = |c: IVec2| (c - hearth).abs().max_element() < 20;
+    // Soldiers never do the work that `put` waits for.
+    t.teams[RIVAL].soldier_share = 0;
+    run(&mut t, 2.0);
     let guest = t.people(RIVAL).next().unwrap().id;
     let put = |t: &mut Settlement, c: IVec2| {
         // Whoever stands and works has no way left to go.

@@ -81,17 +81,13 @@ impl Settlement {
     }
 
     /// Whether a team's arrows may hit someone. Unlike a spear, they do so on either side of the
-    /// front line. Soldiers on a wall are only hit from another, but even beside their hearth.
+    /// front line. Soldiers on a wall are only hit from another.
     fn is_target(&self, team: TeamId, enemy: usize, from_wall: bool) -> bool {
         let v = &self.villagers[enemy];
         if v.team == team || v.activity == Activity::Flee {
             return false;
         }
-        if self.is_on_wall(v) {
-            from_wall
-        } else {
-            !self.is_haven(v.team, v.cell())
-        }
+        from_wall || !self.is_on_wall(v)
     }
 
     /// Has everyone on a wall who is ready shoot at the nearest enemy that nobody has shot at yet.

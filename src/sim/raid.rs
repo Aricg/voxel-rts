@@ -1,14 +1,16 @@
 //! Raids: soldiers burn down the other town's homes and storage on their own side of the front
-//! line, and as far past it as their aggression goes. Those on a wall shoot from there if they can, and otherwise two of them walk up to it.
+//! line, and as far past it as their aggression goes. Those on a wall shoot from
+//! there if they can, and otherwise two of them walk up to it. With any aggression at all, soldiers
+//! also shoot at every building in range of where they stand.
 
 use bevy::math::{IVec2, IVec3, Vec3Swizzles};
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashMap;
 
 use super::blueprint::SiteKind;
 use super::plan::Cell;
 use super::villager::Activity;
 use super::world::{WalkKind, in_map};
-use super::{Settlement, TeamId};
+use super::{Settlement, TeamId, Villager};
 
 const RAIDERS: usize = 2;
 /// How near raiders come to a building on their own side, in cells.
@@ -22,6 +24,8 @@ const FIREBREAK: i32 = 8;
 /// A building that a team wants gone.
 struct Target {
     site: usize,
+    /// Whether soldiers walk up to it, and not only shoot if they happen to be in range.
+    sought: bool,
     /// Whatever still stands of it and burns.
     timber: Vec<IVec3>,
 }
@@ -29,24 +33,29 @@ struct Target {
 impl Settlement {
     /// Buildings of other towns that soldiers of a team are to burn down.
     fn raid_targets(&self, team: TeamId) -> Vec<Target> {
-        let sites = self.blueprint.sites.iter().enumerate();
-        let wanted: HashSet<usize> = sites
-            .filter(|(i, s)| {
-                let middle = self.work[*i].middle;
-                s.team != team
-                    && matches!(s.kind, SiteKind::Home | SiteKind::Yard)
-                    && self.is_raidable(team, *i)
-                    && !self.is_haven(s.team, middle)
-                    && !self.is_near_own(team, &s.cells)
-            })
-            .map(|(i, _)| i)
+        let archers: Vec<IVec2> = self
+            .people(team)
+            .filter(|v| self.aggression > 0 && self.stands_ready(v))
+            .map(|v| v.cell())
             .collect();
+        // Which buildings are targets, and whether they are worth a walk.
+        let mut wanted: HashMap<usize, bool> = HashMap::default();
+        for (i, s) in self.blueprint.sites.iter().enumerate() {
+            if s.team == team || !matches!(s.kind, SiteKind::Home | SiteKind::Yard) {
+                continue;
+            }
+            let sought = self.is_raidable(team, i);
+            if (sought || self.is_near_any(&archers, &s.cells)) && !self.is_near_own(team, &s.cells)
+            {
+                wanted.insert(i, sought);
+            }
+        }
         if wanted.is_empty() {
             return Vec::new();
         }
         let mut standing: HashMap<usize, Vec<IVec3>> = HashMap::default();
         for (&at, part) in &self.blueprint.parts {
-            if wanted.contains(&part.site)
+            if wanted.contains_key(&part.site)
                 && !part.voxel.is_air()
                 && self.world.get(at) == part.voxel
                 && self.world.natural(at) != part.voxel
@@ -61,10 +70,31 @@ impl Settlement {
             .into_iter()
             .filter(|(_, timber)| !timber.is_empty());
         let mut targets: Vec<Target> = targets
-            .map(|(site, timber)| Target { site, timber })
+            .map(|(site, timber)| Target {
+                site,
+                sought: wanted[&site],
+                timber,
+            })
             .collect();
         targets.sort_by_key(|t| t.site);
         targets
+    }
+
+    /// Whether a soldier has nothing better to do than to shoot at a building in range: they stand
+    /// still, in the red line or on guard.
+    fn stands_ready(&self, v: &Villager) -> bool {
+        v.soldier && matches!(v.activity, Activity::Idle | Activity::Patrol) && v.steps_left() == 0
+    }
+
+    /// Whether arrows from any of these places could reach the bounds of a building.
+    fn is_near_any(&self, archers: &[IVec2], cells: &[IVec2]) -> bool {
+        let Some(lo) = cells.iter().copied().reduce(IVec2::min) else {
+            return false;
+        };
+        let hi = cells.iter().copied().reduce(IVec2::max).unwrap_or(lo);
+        archers
+            .iter()
+            .any(|c| self.is_in_range(*c, c.clamp(lo, hi)))
     }
 
     /// Whether a building stands where a team's soldiers do not put up with it: on their own side,
@@ -97,7 +127,7 @@ impl Settlement {
                     && let Activity::Raid { at } = v.activity
                     && !targets
                         .iter()
-                        .any(|t| self.blueprint.sites[t.site].cells.contains(&at))
+                        .any(|t| t.sought && self.blueprint.sites[t.site].cells.contains(&at))
                 {
                     self.villagers[i].drop_everything();
                 }
@@ -115,7 +145,8 @@ impl Settlement {
         let in_range = |c: IVec2| cells.iter().any(|q| self.is_in_range(c, *q));
         let mut archers: Vec<usize> = Vec::new();
         let mut raiders = 0;
-        let mut on_wall = false;
+        // Whether someone who stays where they are can see to it.
+        let mut covered = false;
         for (i, v) in self.villagers.iter().enumerate() {
             if v.team != team || !v.soldier {
                 continue;
@@ -124,8 +155,9 @@ impl Settlement {
             raiders += usize::from(raids);
             if in_range(v.cell()) {
                 let up = self.is_on_wall(v);
-                on_wall |= up;
-                if up || raids {
+                let ready = self.aggression > 0 && self.stands_ready(v);
+                covered |= up || ready && v.rally.is_some();
+                if up || raids || ready {
                     archers.push(i);
                 }
             }
@@ -157,7 +189,7 @@ impl Settlement {
                 }
             }
         }
-        if on_wall {
+        if covered || !target.sought {
             return;
         }
         for _ in raiders..RAIDERS {
