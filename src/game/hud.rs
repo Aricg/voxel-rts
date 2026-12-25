@@ -24,7 +24,7 @@ const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
 const TOOLS: [(Tool, &str, KeyCode); 7] = [
     (Tool::Path, "1  Path", KeyCode::Digit1),
     (Tool::Home, "2  Homes", KeyCode::Digit2),
-    (Tool::Yard, "3  Yard", KeyCode::Digit3),
+    (Tool::Yard, "3  Storage", KeyCode::Digit3),
     (Tool::Farm, "4  Farm", KeyCode::Digit4),
     (Tool::Wall, "5  Walls", KeyCode::Digit5),
     (Tool::Fire, "6  Fire", KeyCode::Digit6),

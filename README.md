@@ -1,6 +1,6 @@
 # Voxel RTS
 
-Paint paths, homes, yards, fields and walls on a voxel landscape, and a crowd of two-voxel-tall villagers builds
+Paint paths, homes, storage, fields and walls on a voxel landscape, and a crowd of two-voxel-tall villagers builds
 the town to match, while a rival town grows on the other side of the lake. Written in Rust with [Bevy](https://bevy.org).
 
 ## Run it
@@ -27,7 +27,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | --- | --- |
 | Left-drag | Paint |
 | Slider, top left | Share people out between workers and soldiers |
-| 1, 2, 3, 4, 5, 6, 7 | Path, homes, yard, farm, walls, fire, erase |
+| 1, 2, 3, 4, 5, 6, 7 | Path, homes, storage, farm, walls, fire, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
 | Q, E or right-drag | Turn |
@@ -44,11 +44,11 @@ the way out to see nearly the whole map at once.
 
 ## Building over things
 
-Whatever you paint last takes over. A path through a house cuts it in two, and a wall, field, yard or
+Whatever you paint last takes over. A path through a house cuts it in two, and a wall, field, storage or
 home replaces what it covers. Any strip of a house narrower than five voxels turns into garden. The
 one exception is a path and a wall that cross: they make a gate.
 
-Villagers take the old building apart and carry its wood and stone back to the yard. You get back
+Villagers take the old building apart and carry its wood and stone back to storage. You get back
 what it cost, also when you erase it. Burnt parts and crops are lost.
 
 ## What the town needs
@@ -60,10 +60,10 @@ falls short.
   stands.
 - **Working 12/14**: workers with something to do, out of all of them. Soldiers are not counted. It
   turns orange when people are idle although there is still something to build.
-- **Wood 75/118** and **Stone 58/64**: what is in the yards, and what it takes to finish everything
+- **Wood 75/118** and **Stone 58/64**: what is in storage, and what it takes to finish everything
   still to be built. Town walls add 8 to each, because wall builders always leave that much for
   homes. Material that builders have already taken out is not counted.
-- **Food 40/3 +6**: what is in the yards, how much must be there before anyone new joins, and how
+- **Food 40/3 +6**: what is in storage, how much must be there before anyone new joins, and how
   many more people will move in with the food and homes there are now. The first twelve people find
   their own food, and everyone after that needs a little over a season's worth in store.
 
@@ -86,7 +86,7 @@ the victim running home, with even odds. Whoever runs drops their load and is le
 takes over the work of the dead, and newcomers replace them while there are homes and food.
 
 A soldier within ten voxels of something the other town has painted erases it, unless building has
-begun. Homes, yards, fields and stretches of wall go whole, streets bit by bit.
+begun. Homes, storage, fields and stretches of wall go whole, streets bit by bit.
 
 Within 32 voxels of their own hearth people and plans are safe, wherever the line is.
 
@@ -100,17 +100,17 @@ ground. The brush preview turns dark where you cannot paint. The fire brush only
 side and on ground you painted, but the wind may still carry a fire across. Towns that grow by
 themselves, the rival's included, look for room on their own side.
 
-To a site far from any yard, builders bring up to five loads at once, wood and stone together, so
+To a site far from any storage, builders bring up to five loads at once, wood and stone together, so
 they do not cross the map for every voxel.
 
 The rival paints with the same brushes as you. Every six seconds it follows the first of these rules
 that applies:
 
-1. No street yet: paint one past the yard.
+1. No street yet: paint one past the storage.
 2. Too few fields for its people: paint a field.
 3. A field that nothing leads to: paint a path to it.
 4. Homes are full: paint another by a street, or a new street if there is no room.
-5. Yards are full: paint another.
+5. Storage is full: paint another.
 6. Two dozen people or more and stone to spare: paint a wall around the town.
 
 Once it has a wall, a fifth of its people are soldiers. Its own people never cross the front line, so
@@ -119,7 +119,7 @@ for now only yours are at risk.
 ## The front line
 
 The white line on the ground is where the pull of the two towns balances, an idea and a curve taken
-from TacticalBlocksMk2. Every voxel of wood in a standing home, yard or town wall pulls with a weight
+from TacticalBlocksMk2. Every voxel of wood in a standing home, storage or town wall pulls with a weight
 of 1 and every voxel of stone with 2. The pull is strongest close by and fades with distance, first
 as `(1 - distance / 256)²` and further out along a tail that never quite reaches zero. Adding up
 each town's pull gives every spot on the map to the stronger one.
@@ -134,7 +134,7 @@ A season lasts two minutes and the game starts in early spring. Crops are sown f
 midsummer and stop growing in winter, trees grow back outside winter, and snow slows everyone down
 except on paths.
 
-In autumn most of the town turns out to bring the harvest in, and it piles up in the yards. The
+In autumn most of the town turns out to bring the harvest in, and it piles up in storage. The
 first twelve people can forage. Everyone after that eats from the stores, and nobody new moves in
 unless there is food to spare. A growing town lays out fields of its own when it needs them. It also adds
 new homes, but it never changes one that is already there, so homes stay one storey high.
@@ -144,7 +144,7 @@ new homes, but it never changes one that is already there, so homes stay one sto
 Wood, thatch, ripe wheat and trees burn, and sparks carry fire downwind over small gaps. Stone does
 not burn, and sparks cannot pass a town wall that stands higher than the flames. When a fire near
 the town is noticed, up to three quarters of the villagers run for water, from the well in the first
-yard or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt.
+storage or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt.
 
 Some summers lightning strikes a tree, and in autumn or winter a chimney may set a roof alight.
 
