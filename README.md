@@ -26,7 +26,9 @@ The first build compiles the engine and takes several minutes. Later builds take
 
 | Input | Does |
 | --- | --- |
-| Left-drag | Paint |
+| Click, then click again | Lay a path in a straight line. Each further click adds a line from there |
+| Click the end again, right-click or Esc | End the path. Dragging lays a single line and ends it too |
+| Left-drag | Paint everything else |
 | First slider, top left | Share people out between workers and soldiers |
 | Second slider, top left | How far past the front line your soldiers attack |
 | Third slider, top left | How often and how strongly the rival attacks |
@@ -255,9 +257,9 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 ## Things to try
 
 - Paint two homes close together, then paint across the gap. They become one building.
-- Drag a path up to a house, then another straight through it.
-- Drag a path over the lake.
-- Paint a field, then drag a path through it. The fence opens along the lane.
+- Lay a path up to a house, then another straight through it.
+- Lay a path over the lake.
+- Paint a field, then lay a path through it. The fence opens along the lane.
 - Drag a wall across a street, or a street through a wall. Either way it gets a gate.
 - Close a ring of wall with no street through it.
 - Set light to a thatched roof, with and without a street between it and its neighbour.

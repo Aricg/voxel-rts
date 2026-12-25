@@ -1,5 +1,7 @@
 //! What the teams have painted. One entry per ground cell, which belongs to one team.
 
+use std::collections::HashSet;
+
 use bevy::math::{IVec2, ivec2};
 
 use super::TeamId;
@@ -205,4 +207,9 @@ pub fn stroke(from: IVec2, to: IVec2) -> impl Iterator<Item = IVec2> {
     let d = to - from;
     let n = d.x.abs().max(d.y.abs()).max(1);
     (0..=n).map(move |i| from + (d.as_vec2() * i as f32 / n as f32).round().as_ivec2())
+}
+
+/// Every cell a brush covers on the way from one place to another, each of them once.
+pub fn swath(from: IVec2, to: IVec2, size: i32) -> HashSet<IVec2> {
+    stroke(from, to).flat_map(|c| stamp(c, size)).collect()
 }

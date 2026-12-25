@@ -4,9 +4,10 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use super::Town;
+use super::ending::NewGame;
 use super::overlay::{self, Inks, colour, outlined};
 use crate::sim::PLAYER;
-use crate::sim::plan::{Cell, Tool, stamp, stroke};
+use crate::sim::plan::{Cell, Tool, stamp, stroke, swath};
 use crate::sim::world::{World, in_map};
 
 /// Where the brush does nothing.
@@ -16,6 +17,34 @@ const SECONDS_BETWEEN_LOOKS: f32 = 0.25;
 /// The line around paint that waits to be built.
 const OUTLINE: Color = Color::srgb(0.10, 0.09, 0.14);
 
+/// A press that moves further than this many pixels before it is let go is a drag, not a click.
+const DRAG: f32 = 10.0;
+
+/// A path that is being laid in straight pieces, from one click to the next.
+#[derive(Default)]
+struct Line {
+    /// Where the next piece starts.
+    start: Option<IVec2>,
+}
+
+impl Line {
+    /// A click sets the first point, or finishes a piece and starts the next one there. Clicking
+    /// the last point again ends the path.
+    fn press(&mut self, at: IVec2, size: i32) -> Option<(IVec2, IVec2)> {
+        let from = self.start.replace(at)?;
+        let d = (at - from).abs();
+        if d.x.max(d.y) <= size / 2 {
+            self.start = None;
+        }
+        Some((from, at))
+    }
+
+    /// Letting go after a drag lays a single piece and ends the path.
+    fn drop_at(&mut self, at: IVec2) -> Option<(IVec2, IVec2)> {
+        Some((self.start.take()?, at))
+    }
+}
+
 #[derive(Resource)]
 pub struct Brush {
     pub tool: Tool,
@@ -23,6 +52,7 @@ pub struct Brush {
     /// Cell under the cursor, if it is over the ground.
     at: Option<IVec2>,
     last: Option<IVec2>,
+    line: Line,
     /// Whether this stroke began by erasing red paint, and so leaves buildings alone.
     only_rally: bool,
 }
@@ -54,10 +84,15 @@ pub fn plugin(app: &mut App) {
         sizes: [3, 9, 11, 13, 3, 3, 5, 1],
         at: None,
         last: None,
+        line: Line::default(),
         only_rally: false,
     })
+    .add_observer(|_: On<NewGame>, mut brush: ResMut<Brush>| brush.line = Line::default())
     .add_systems(Startup, setup)
-    .add_systems(Update, (aim, paint, show_preview, show_unfinished).chain());
+    .add_systems(
+        Update,
+        (aim, lay_path, paint, show_preview, show_unfinished).chain(),
+    );
 }
 
 fn setup(mut commands: Commands, mut inks: Inks) {
@@ -114,7 +149,58 @@ fn aim(
         });
 }
 
+/// Paths go in straight lines from click to click. Escape, a right click or another tool ends one.
+fn lay_path(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    window: Single<&Window>,
+    mut brush: ResMut<Brush>,
+    mut town: ResMut<Town>,
+    mut left_from: Local<Option<Vec2>>,
+    mut right_from: Local<Option<Vec2>>,
+) {
+    let cursor = window.cursor_position();
+    let dragged = |from: Option<Vec2>| {
+        from.zip(cursor)
+            .is_some_and(|(from, to)| from.distance(to) > DRAG)
+    };
+    if mouse.just_pressed(MouseButton::Right) {
+        *right_from = cursor;
+    }
+    // Dragging with the right button turns the camera, which leaves the path alone.
+    let right_click = mouse.just_released(MouseButton::Right) && !dragged(*right_from);
+    if brush.tool != Tool::Path || keys.just_pressed(KeyCode::Escape) || right_click {
+        brush.line = Line::default();
+        *left_from = None;
+        return;
+    }
+    let size = brush.size();
+    let mut pieces = Vec::new();
+    if mouse.just_pressed(MouseButton::Left) {
+        // A press on a button or panel is not a point.
+        *left_from = cursor.filter(|_| brush.at.is_some());
+        if let Some(at) = brush.at {
+            pieces.extend(brush.line.press(at, size));
+        }
+    }
+    if mouse.just_released(MouseButton::Left)
+        && dragged(left_from.take())
+        && let Some(at) = brush.at
+    {
+        pieces.extend(brush.line.drop_at(at));
+    }
+    for (from, to) in pieces {
+        for c in stroke(from, to) {
+            town.0.paint(PLAYER, Tool::Path, c, size);
+        }
+    }
+}
+
 fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut town: ResMut<Town>) {
+    if brush.tool == Tool::Path {
+        brush.last = None;
+        return;
+    }
     if mouse.just_pressed(MouseButton::Left) {
         brush.last = brush.at;
         brush.only_rally = brush.tool == Tool::Erase
@@ -148,23 +234,32 @@ fn show_preview(
     town: Res<Town>,
     mut meshes: ResMut<Assets<Mesh>>,
     preview: Single<Entity, With<Preview>>,
-    mut shown: Local<Option<(IVec2, Tool, i32, usize, u64)>>,
+    mut shown: Local<Option<(IVec2, IVec2, Tool, i32, usize, u64)>>,
 ) {
     // The rally brush runs dry once there is a cell for every soldier.
     let room = match brush.tool {
         Tool::Rally => town.0.rally_room(PLAYER),
         _ => 0,
     };
-    let wanted = brush
-        .at
-        .map(|c| (c, brush.tool, brush.size(), room, town.0.revision));
+    let wanted = brush.at.map(|c| {
+        let from = brush.line.start.unwrap_or(c);
+        (from, c, brush.tool, brush.size(), room, town.0.revision)
+    });
     if *shown == wanted {
         return;
     }
     *shown = wanted;
-    let mesh = wanted.and_then(|(c, tool, size, ..)| {
-        let takes = town.0.brush_reach(PLAYER, tool, c, size);
-        let cells: Vec<(IVec2, Color, f32)> = stamp(c, size)
+    let mesh = wanted.and_then(|(from, c, tool, size, ..)| {
+        let under = swath(from, c, size);
+        let takes = if tool == Tool::Path {
+            let t = &town.0;
+            let open = under.iter().copied();
+            open.filter(|q| t.plan.can_paint(&t.world, PLAYER, tool, *q))
+                .collect()
+        } else {
+            town.0.brush_reach(PLAYER, tool, c, size)
+        };
+        let cells: Vec<(IVec2, Color, f32)> = under
             .into_iter()
             .map(|q| {
                 if takes.contains(&q) {
@@ -220,4 +315,29 @@ fn show_unfinished(
     let mesh = outlined(&town.0.world, &tinted, OUTLINE);
     overlay::show(&mut commands, &mut meshes, *ghost, mesh);
     *shown = cells;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_goes_from_click_to_click_until_its_end_is_clicked_again() {
+        let (a, b, c) = (ivec2(0, 0), ivec2(20, 0), ivec2(20, 15));
+        let mut line = Line::default();
+        assert_eq!(line.press(a, 3), None);
+        assert_eq!(line.press(b, 3), Some((a, b)));
+        assert_eq!(line.press(c, 3), Some((b, c)));
+        assert_eq!(line.press(c, 3), Some((c, c)));
+        assert_eq!(line.start, None);
+    }
+
+    #[test]
+    fn a_drag_lays_one_piece() {
+        let (a, b) = (ivec2(0, 0), ivec2(20, 7));
+        let mut line = Line::default();
+        line.press(a, 3);
+        assert_eq!(line.drop_at(b), Some((a, b)));
+        assert_eq!(line.start, None);
+    }
 }

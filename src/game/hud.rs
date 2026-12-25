@@ -200,7 +200,7 @@ fn setup(mut commands: Commands) {
             ..default()
         }))
         .with_child(label(
-            "Drag  paint\nWASD  move\nQ / E or right-drag  turn\nScroll  zoom\n\
+            "Click to click  path\nEsc or right-click  end path\nDrag  paint the rest\nWASD  move\nQ / E or right-drag  turn\nScroll  zoom\n\
              [ / ]  brush size\nSpace  pause\nF  speed\nG  growth on or off\nH  accidental fires on or off",
             13.0,
             QUIET,
