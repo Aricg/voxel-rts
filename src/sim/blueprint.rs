@@ -94,6 +94,14 @@ pub struct Site {
     pub doors: Vec<IVec2>,
 }
 
+/// One way through a town wall, which may be part of several stretches of it.
+pub struct Gateway {
+    pub team: TeamId,
+    pub cells: Vec<IVec2>,
+    /// What the doors across the middle are made of.
+    pub doors: Vec<IVec3>,
+}
+
 #[derive(Default)]
 pub struct Blueprint {
     /// Voxels that differ from, or insist on, the natural ground.
@@ -107,6 +115,8 @@ pub struct Blueprint {
     pub beds: Vec<Bed>,
     /// Voxels on top of town walls with room to stand, and the site each belongs to.
     pub walkway: Vec<(usize, IVec3)>,
+    /// The ways through town walls.
+    pub gateways: Vec<Gateway>,
 }
 
 impl Blueprint {

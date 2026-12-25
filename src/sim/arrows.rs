@@ -19,9 +19,11 @@ const ARC: f32 = 0.15;
 /// The chance that the battlements stop an arrow meant for a soldier on a wall.
 const COVER: f32 = 0.5;
 /// How likely a soldier is to pick each of these when all are in range: other soldiers most of all,
-/// then villagers, who put fires out, and then buildings and fields.
+/// then villagers, who put fires out, and doors in gates, which let them in, and then buildings and
+/// fields.
 const ODDS_SOLDIER: f32 = 6.0;
 const ODDS_VILLAGER: f32 = 3.0;
+const ODDS_GATE: f32 = 3.0;
 const ODDS_BUILDING: f32 = 1.0;
 
 /// What an arrow was shot at.
@@ -132,13 +134,15 @@ impl Settlement {
                 let threat = nearest(&|e| self.threatens(team, e));
                 let soldier = nearest(&|e| self.villagers[e].soldier);
                 let villager = nearest(&|e| !self.villagers[e].soldier);
+                // Gates come first in the list, and are shot at first too.
                 let tempted = targets
                     .iter()
-                    .any(|t| self.is_near_any(&[me], &self.blueprint.sites[t.site].cells));
+                    .find(|t| self.is_near_any(&[me], self.marks(t.site)));
                 let mut odds = vec![(soldier, ODDS_SOLDIER), (villager, ODDS_VILLAGER)];
                 odds.retain(|(e, _)| e.is_some());
-                if tempted {
-                    odds.push((None, ODDS_BUILDING));
+                if let Some(t) = tempted {
+                    let share = if t.is_gate { ODDS_GATE } else { ODDS_BUILDING };
+                    odds.push((None, share));
                 }
                 let choice = match (threat, &odds[..]) {
                     (Some(e), _) => Some(e),

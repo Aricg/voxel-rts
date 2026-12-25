@@ -58,6 +58,8 @@ pub enum Voxel {
     ClothRed,
     // Town walls
     Rampart,
+    /// Part of the doors in a gate. People walk through it, and `game::gates` draws it.
+    Door,
     // What a fire leaves behind
     Char,
     // Details
@@ -119,7 +121,11 @@ impl Voxel {
         !self.is_crop()
             && !matches!(
                 self,
-                Voxel::Air | Voxel::FlowerRed | Voxel::FlowerYellow | Voxel::FlowerWhite
+                Voxel::Air
+                    | Voxel::Door
+                    | Voxel::FlowerRed
+                    | Voxel::FlowerYellow
+                    | Voxel::FlowerWhite
             )
     }
 
@@ -176,7 +182,7 @@ impl Voxel {
         use Voxel::*;
         match self {
             Floor | Timber | Plaster | RoofRed | RoofBrown | RoofSlate | RoofThatch | RidgeBlue
-            | RidgeRed | Fence => Some(Material::Wood),
+            | RidgeRed | Fence | Door => Some(Material::Wood),
             Foundation | StoneWall | Chimney | Rampart | Well => Some(Material::Stone),
             _ => None,
         }
@@ -190,7 +196,7 @@ impl Voxel {
             WheatRipe => 0.8,
             RoofBrown => 0.6,
             Needles | Branch | Timber | RidgeBlue | RidgeRed | Fence | StackWood | Barrel
-            | ClothBlue | ClothRed => 0.5,
+            | ClothBlue | ClothRed | Door => 0.5,
             // Stubble does not burn: it is what a fire leaves of a crop.
             WheatGreen => 0.5,
             Trunk | StackFood | Bush | Sprout | GreensYoung | PumpkinVine | Greens | Pumpkin => 0.4,
@@ -219,7 +225,7 @@ impl Voxel {
             Paving => [196, 180, 150],
             PavingWorn => [178, 160, 130],
             Packed => [168, 138, 98],
-            Bridge => [160, 118, 74],
+            Bridge | Door => [160, 118, 74],
             Fence => [146, 106, 66],
             StackWood => [168, 116, 66],
             StackFood => [232, 200, 112],

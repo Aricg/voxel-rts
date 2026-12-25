@@ -7,7 +7,8 @@ use bevy::math::{IVec2, ivec2, ivec3};
 use bevy::platform::collections::{HashMap, HashSet};
 
 use super::TeamId;
-use super::blueprint::{Blueprint, Depth, Phase, SIDES, Site, SiteKind, at};
+use super::blueprint::{Blueprint, Depth, Gateway, Phase, SIDES, Site, SiteKind, at};
+use super::gate::Passage;
 use super::plan::{Cell, Plan, stamp};
 use super::rng::hash;
 use super::voxel::{LIVERIES, Voxel};
@@ -60,11 +61,12 @@ impl Blueprint {
             }
         }
 
+        let hung = self.gateways(world, plan, &gates);
         let mut stretches: BTreeMap<(TeamId, i32, i32), Vec<IVec2>> = BTreeMap::new();
         for c in cells {
             let s = c.div_euclid(ivec2(STRETCH, STRETCH));
             // The foot of a tower may stand just outside what was painted.
-            let team = plan.owner(c).or(plan.last_owner(c)).unwrap_or_default();
+            let team = team_of(plan, c);
             stretches.entry((team, s.y, s.x)).or_default().push(c);
         }
         for ((team, ..), cells) in stretches {
@@ -76,6 +78,11 @@ impl Blueprint {
                     self.put(at(c, ground), Voxel::Paving, site, Phase::Ground);
                     foot += ARCH;
                     self.put(at(c, foot), Voxel::Timber, site, Phase::Walls);
+                }
+                if hung.contains(&c) {
+                    for y in ground + 1..=ground + ARCH {
+                        self.put(at(c, y), Voxel::Door, site, Phase::Details);
+                    }
                 }
                 for y in foot..=top {
                     self.put(at(c, y), stone(c, y), site, Phase::Walls);
@@ -118,6 +125,43 @@ impl Blueprint {
             });
         }
     }
+
+    /// Finds out which gate cells make up each way through a wall. Returns those with doors.
+    fn gateways(&mut self, world: &World, plan: &Plan, gates: &HashSet<IVec2>) -> HashSet<IVec2> {
+        let mut cells: Vec<IVec2> = gates.iter().copied().collect();
+        cells.sort_by_key(|c| (c.y, c.x));
+        let mut left = gates.clone();
+        let mut hung = HashSet::default();
+        for c in cells {
+            if !left.remove(&c) {
+                continue;
+            }
+            let mut cells = vec![c];
+            let mut next = 0;
+            while next < cells.len() {
+                let c = cells[next];
+                next += 1;
+                cells.extend(SIDES.map(|s| c + s).into_iter().filter(|q| left.remove(q)));
+            }
+            let middle = Passage::new(plan, &cells).middle();
+            let doors = middle.iter().flat_map(|c| {
+                let ground = world.surface(*c);
+                (ground + 1..=ground + ARCH).map(|y| at(*c, y))
+            });
+            self.gateways.push(Gateway {
+                team: team_of(plan, c),
+                doors: doors.collect(),
+                cells,
+            });
+            hung.extend(middle);
+        }
+        hung
+    }
+}
+
+/// Whose wall a cell is part of.
+fn team_of(plan: &Plan, c: IVec2) -> TeamId {
+    plan.owner(c).or(plan.last_owner(c)).unwrap_or_default()
 }
 
 /// Rough courses with the odd darker block.

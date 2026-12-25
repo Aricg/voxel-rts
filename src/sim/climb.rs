@@ -14,8 +14,10 @@ use super::{Settlement, TeamId};
 /// Set for cells of finished walls. The lower bits say from which neighbours, in the order of
 /// [`STEPS`], people can climb up, and to which they can climb down.
 pub(super) const WALL: u16 = 1 << 8;
+/// Set for gates that have lost their doors.
+pub(super) const BREACH: u16 = 1 << 9;
 /// From this bit on is the team that a wall belongs to.
-pub(super) const OWNER: u16 = 9;
+pub(super) const OWNER: u16 = 10;
 /// Width of the square around a cell of wall that shows which way the wall runs.
 const LOCAL: i32 = 13;
 /// How far from a cell the ground on either side of a wall may be.
@@ -110,6 +112,7 @@ impl Settlement {
 
     /// Works out the back of every finished wall. A damaged one keeps it.
     pub(super) fn find_backs(&mut self, line: &[IVec2]) {
+        let breached = self.find_breaches();
         let unfinished = self.unfinished_sites();
         let sites = self.blueprint.sites.iter().enumerate();
         let walls: Vec<(usize, TeamId, IVec2)> = sites
@@ -141,6 +144,9 @@ impl Settlement {
                 around.any(|q| reached[cell_index(q)])
             };
             climbs[k] = WALL | (team as u16) << OWNER;
+            if breached.contains(&c) {
+                climbs[k] |= BREACH;
+            }
             if SIDES.iter().all(|s| cells[cell_index(c + *s)]) {
                 // Too far in to be climbed.
                 continue;

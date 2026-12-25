@@ -150,7 +150,7 @@ pub fn mesh_chunk(world: &World, chunk: IVec3) -> [MeshParts; 4] {
                 let local = ivec3(x, y, z);
                 let p = origin + local;
                 let v = world.get(p);
-                if v.is_air() {
+                if v.is_air() || v == Voxel::Door {
                     continue;
                 }
                 let layer = Layer::of(v);

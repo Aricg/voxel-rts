@@ -104,7 +104,10 @@ their own town's walls.
 
 Gates have doors with a stripe in their town's colour. They swing open when somebody from that town
 comes within six voxels and shut behind them. The other town cannot pass, not even while they stand
-open, and can never climb the front. The doors come free with the wall and do not burn. Whoever
+open, and can never climb the front. The doors take one unit of wood
+and burn. Once half of them is gone the rest falls, and anyone can walk through until they are whole
+again. They always stay in the plan: workers repair a gate without doors before anything else except
+fighting fires. Whoever
 gets behind a wall can climb it, and can always climb down the front to get away. People take no work
 that a wall keeps them from, and drop what they are doing if one shuts them out.
 
@@ -130,18 +133,18 @@ The two nearest soldiers go after each intruder. A blow either kills or sends th
 with even odds. Whoever runs drops their load and is let go. Someone else takes over the work of the
 dead, and newcomers replace them while there are homes and food.
 
-Soldiers also burn down the other town's homes, storage and fields on their own side of the line. Those on a
+Soldiers also burn down the other town's homes, storage, fields and gate doors on their own side of the line. Those on a
 wall within 16 voxels shoot fire arrows from there, and otherwise two walk up and do it. Once fire
 arrows have hit a building and three quarters of what burns is gone, the rest is erased, so it is not
 rebuilt. A field is erased once three quarters of both its fence and its crops are gone. Nothing else erases what a town has painted, however near the soldiers are.
 
 Unless the aggression is 0, soldiers who stand guard or hold a rally line also shoot fire arrows at any
-home, storage or field in range of where they are, however far past the line it is. They shoot at people in
+home, storage, field or gate door in range of where they are, however far past the line it is. They shoot at people in
 range too. Each shot is partly luck: other soldiers are twice as likely to be picked as
-villagers, and villagers three times as likely as buildings and fields. Whoever attacks a soldier comes first.
+villagers, and villagers or gate doors three times as likely as buildings and fields. Whoever attacks a soldier comes first.
 
 They hold their fire within eight voxels of your own homes, storage and fields, but trees may still
-carry a fire further. Town walls do not burn.
+carry a fire further. Of a town wall only the doors, the beams above them and the flags burn.
 
 Nothing is protected, not even the storage a town began with, so a town can be wiped out.
 

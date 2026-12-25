@@ -1,13 +1,14 @@
 //! Doors in the gates of town walls. They swing open for the town's own people and stay shut for
-//! everyone else, whom route finding keeps out. See [`super::world::World::is_shut`].
+//! everyone else, whom route finding keeps out. See [`super::world::World::is_shut`]. They burn, and
+//! a gate that has lost them lets anyone through.
 
 use std::collections::BTreeMap;
 
-use bevy::math::{IVec2, Vec2, Vec2Swizzles, Vec3Swizzles, ivec2, vec2};
+use bevy::math::{IVec2, IVec3, Vec2, Vec2Swizzles, Vec3Swizzles, ivec2, vec2};
 use bevy::platform::collections::HashSet;
 
-use super::blueprint::{SIDES, SiteKind};
-use super::plan::Cell;
+use super::plan::{Cell, Plan};
+use super::voxel::Voxel;
 use super::wall::ARCH;
 use super::world::in_map;
 use super::{STEP, Settlement, TeamId};
@@ -54,30 +55,85 @@ impl Gate {
     }
 }
 
+/// How people walk through a gate.
+pub(super) struct Passage {
+    along_x: bool,
+    /// The first and last cell of each row that people walk along.
+    rows: BTreeMap<i32, (i32, i32)>,
+}
+
+impl Passage {
+    pub(super) fn new(plan: &Plan, cells: &[IVec2]) -> Self {
+        // People pass through along the axis on which the gate is open, above all to a path.
+        let ways_out = |axis: IVec2| -> i32 {
+            let ends = cells.iter().flat_map(|c| [*c + axis, *c - axis]);
+            let ends = ends.filter(|q| in_map(*q));
+            ends.map(|q| match plan.get(q) {
+                Cell::Wall | Cell::Gate => 0,
+                Cell::Path => 4,
+                _ => 1,
+            })
+            .sum()
+        };
+        let along_x = ways_out(ivec2(1, 0)) >= ways_out(ivec2(0, 1));
+        let mut rows: BTreeMap<i32, (i32, i32)> = BTreeMap::new();
+        for c in cells {
+            let (at, row) = if along_x { (c.x, c.y) } else { (c.y, c.x) };
+            let (lo, hi) = rows.entry(row).or_insert((at, at));
+            (*lo, *hi) = ((*lo).min(at), (*hi).max(at));
+        }
+        Self { along_x, rows }
+    }
+
+    /// The cells that the doors stand on.
+    pub(super) fn middle(&self) -> Vec<IVec2> {
+        let rows = self.rows.iter();
+        rows.map(|(row, (lo, hi))| {
+            let c = ivec2((lo + hi) / 2, *row);
+            if self.along_x { c } else { c.yx() }
+        })
+        .collect()
+    }
+}
+
 impl Settlement {
-    /// Puts doors in every finished gate.
+    /// Brings down doors that have lost more than half of what they are made of, and returns the
+    /// cells of every gate without doors. It stays open to everyone until they are whole again.
+    pub(super) fn find_breaches(&mut self) -> HashSet<IVec2> {
+        let mut breached: HashSet<IVec2> = HashSet::default();
+        for way in &self.blueprint.gateways {
+            // Nobody can walk through a gate that has never been finished.
+            if !way.cells.iter().all(|c| self.world.is_gateway(*c)) {
+                continue;
+            }
+            let stands = |p: &&IVec3| self.world.get(**p) == Voxel::Door;
+            let standing: Vec<IVec3> = way.doors.iter().filter(stands).copied().collect();
+            let whole = standing.len() == way.doors.len();
+            if whole {
+                continue;
+            }
+            let was = self.world.is_breached(way.cells[0]);
+            if !was && standing.len() * 2 >= way.doors.len() {
+                continue;
+            }
+            breached.extend(&way.cells);
+            if !was {
+                for p in standing {
+                    self.world.set(p, Voxel::Air);
+                }
+                self.replan = true;
+            }
+        }
+        breached
+    }
+
+    /// Puts doors in every finished gate that has not lost them.
     pub(super) fn hang_doors(&mut self) {
         let mut gates = Vec::new();
-        for team in 0..self.teams.len() {
-            let sites = self.blueprint.sites.iter();
-            let walls = sites.filter(|s| s.kind == SiteKind::Wall && s.team == team);
-            // One gate may be part of several stretches of wall.
-            let cells: Vec<IVec2> = walls.flat_map(|s| s.doors.iter().copied()).collect();
-            let mut left: HashSet<IVec2> = cells.iter().copied().collect();
-            for c in cells {
-                if !left.remove(&c) {
-                    continue;
-                }
-                let mut gate = vec![c];
-                let mut next = 0;
-                while next < gate.len() {
-                    let c = gate[next];
-                    next += 1;
-                    gate.extend(SIDES.map(|s| c + s).into_iter().filter(|q| left.remove(q)));
-                }
-                if gate.iter().all(|c| self.world.is_gateway(*c)) {
-                    self.hang(team, &gate, &mut gates);
-                }
+        for way in &self.blueprint.gateways {
+            let ready = |c: &IVec2| self.world.is_gateway(*c) && !self.world.is_breached(*c);
+            if way.cells.iter().all(ready) {
+                self.hang(way.team, &way.cells, &mut gates);
             }
         }
         for gate in &mut gates {
@@ -90,26 +146,8 @@ impl Settlement {
 
     /// Finds the line across the middle of a gate, and hangs doors along it.
     fn hang(&self, team: TeamId, cells: &[IVec2], gates: &mut Vec<Gate>) {
-        // People pass through along the axis on which the gate is open, above all to a path.
-        let ways_out = |axis: IVec2| -> i32 {
-            let ends = cells.iter().flat_map(|c| [*c + axis, *c - axis]);
-            let ends = ends.filter(|q| in_map(*q));
-            ends.map(|q| match self.plan.get(q) {
-                Cell::Wall | Cell::Gate => 0,
-                Cell::Path => 4,
-                _ => 1,
-            })
-            .sum()
-        };
-        let along_x = ways_out(ivec2(1, 0)) >= ways_out(ivec2(0, 1));
+        let Passage { along_x, rows } = Passage::new(&self.plan, cells);
         let turned = |v: Vec2| if along_x { v } else { v.yx() };
-        // The first and last cell of each row that people walk along.
-        let mut rows: BTreeMap<i32, (i32, i32)> = BTreeMap::new();
-        for c in cells {
-            let (at, row) = if along_x { (c.x, c.y) } else { (c.y, c.x) };
-            let (lo, hi) = rows.entry(row).or_insert((at, at));
-            (*lo, *hi) = ((*lo).min(at), (*hi).max(at));
-        }
         let middles: Vec<f32> = rows
             .values()
             .map(|(lo, hi)| (lo + hi + 1) as f32 / 2.0)

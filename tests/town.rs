@@ -3,6 +3,7 @@
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3, vec3};
 use voxel_rts::sim::blueprint::{Site, SiteKind};
 use voxel_rts::sim::farm::Growth;
+use voxel_rts::sim::gate::Gate;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
@@ -1808,4 +1809,112 @@ fn soldiers_who_line_up_behind_a_wall_storm_it() {
         });
     }
     assert!(climbed);
+}
+
+/// Has the rival finish a wall with a gate, with the player's soldiers off duty until it stands.
+fn rival_gate(t: &mut Settlement, at: IVec2) {
+    t.teams[PLAYER].soldier_share = 0;
+    settle(t, RIVAL, 20);
+    // Homes go first.
+    for _ in 0..2400 {
+        t.teams[RIVAL].stock.stone = 200;
+        run(t, 1.0);
+        let near = |g: &Gate| g.team == RIVAL && g.distance(at.as_vec2()) < 3.0;
+        if t.gates.iter().any(near) {
+            return;
+        }
+    }
+    panic!("the gate was never finished");
+}
+
+#[test]
+fn burnt_doors_let_the_enemy_through_until_they_are_repaired() {
+    let mut t = garrison();
+    // A wall on the player's side, with a gate in the middle.
+    let at = t.teams[PLAYER].hearth - ivec2(20, 60);
+    for c in stroke(at - ivec2(0, 8), at + ivec2(0, 8)) {
+        t.paint(RIVAL, Tool::Wall, c, 3);
+    }
+    for c in stroke(at - ivec2(5, 0), at + ivec2(5, 0)) {
+        t.paint(RIVAL, Tool::Path, c, 3);
+    }
+    rival_gate(&mut t, at);
+    let (outside, edge) = (at + ivec2(2, 0), at + ivec2(1, 0));
+    let hung = |t: &Settlement| t.gates.iter().filter(|g| g.team == RIVAL).count();
+    assert_eq!(hung(&t), 1);
+    assert!(t.world.is_shut(PLAYER, outside, edge));
+
+    t.aggression = 100;
+    t.teams[PLAYER].soldier_share = 50;
+    for _ in 0..300 {
+        run(&mut t, 1.0);
+        if t.world.is_breached(at) {
+            break;
+        }
+    }
+    assert!(t.world.is_breached(at), "the doors never burnt");
+    assert_eq!(hung(&t), 0);
+    assert!(!t.world.is_shut(PLAYER, outside, edge));
+
+    // It stays in the plan, and the rival's people hang new ones.
+    t.teams[PLAYER].soldier_share = 0;
+    settle(&mut t, RIVAL, 6);
+    for _ in 0..180 {
+        run(&mut t, 1.0);
+        if !t.world.is_breached(at) {
+            break;
+        }
+    }
+    assert_eq!(t.plan.get(at), Cell::Gate);
+    assert_eq!(hung(&t), 1, "nobody repaired it");
+    assert!(t.world.is_shut(PLAYER, outside, edge));
+}
+
+#[test]
+fn soldiers_get_into_a_ring_wall_through_a_burnt_gate() {
+    let mut t = garrison();
+    let middle = t.teams[PLAYER].hearth - ivec2(20, 60);
+    let corners = [ivec2(-9, -9), ivec2(9, -9), ivec2(9, 9), ivec2(-9, 9)];
+    for i in 0..4 {
+        for c in stroke(middle + corners[i], middle + corners[(i + 1) % 4]) {
+            t.paint(RIVAL, Tool::Wall, c, 3);
+        }
+    }
+    for c in stroke(middle - ivec2(14, 0), middle - ivec2(5, 0)) {
+        t.paint(RIVAL, Tool::Path, c, 3);
+    }
+    let gate = middle - ivec2(9, 0);
+    rival_gate(&mut t, gate);
+    assert_eq!(t.plan.get(gate), Cell::Gate);
+    t.villagers.retain(|v| v.team == PLAYER);
+    settle(&mut t, PLAYER, 12);
+    t.aggression = 1;
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 2.0);
+
+    // From a red line in front of the gate they burn the doors, but do not go in by themselves.
+    let inside = |t: &Settlement| {
+        let within = |c: IVec2| (c - middle).abs().max_element() < 7;
+        t.people(PLAYER).any(|v| within(v.cell()))
+    };
+    let line = gate - ivec2(10, 0);
+    for c in stroke(line - ivec2(0, 8), line + ivec2(0, 8)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    for _ in 0..300 {
+        run(&mut t, 1.0);
+        assert!(!inside(&t));
+        if t.world.is_breached(gate) {
+            break;
+        }
+    }
+    assert!(t.world.is_breached(gate), "the doors never burnt");
+
+    // They do once the line is painted behind it.
+    t.erase_rally(PLAYER, line, 41);
+    for c in stroke(middle - ivec2(0, 6), middle + ivec2(0, 6)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    run(&mut t, 60.0);
+    assert!(inside(&t), "nobody went in");
 }

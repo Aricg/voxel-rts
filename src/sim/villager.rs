@@ -420,6 +420,10 @@ impl Settlement {
             self.stroll(i);
             return;
         }
+        // A gate without doors lets the enemy in.
+        if self.take_job(i, true) {
+            return;
+        }
         // Fields cannot wait, so they come next.
         if self.take_field_work(i) {
             return;
@@ -428,13 +432,13 @@ impl Settlement {
         let builders = self.people(team).filter(|v| !v.edits.is_empty()).count();
         // Keep some people gathering, or a big plan would stall when the yard runs dry.
         let enough = (self.workers(team) * 2).div_ceil(3);
-        if builders < enough && self.take_job(i) {
+        if builders < enough && self.take_job(i, false) {
             return;
         }
         if self.take_deposit(i) {
             return;
         }
-        if self.take_job(i) {
+        if self.take_job(i, false) {
             return;
         }
         self.stroll(i);
@@ -457,10 +461,32 @@ impl Settlement {
         }
     }
 
-    /// Claims the next few voxels of the best building site.
-    fn take_job(&mut self, i: usize) -> bool {
+    /// Whether a stretch of wall has a gate that lost its doors.
+    fn is_breached(&self, w: usize) -> bool {
+        let site = self.blueprint.sites.get(w);
+        site.is_some_and(|s| {
+            s.kind == SiteKind::Wall && s.doors.iter().any(|c| self.world.is_breached(*c))
+        })
+    }
+
+    /// Stock of each material that builders of a site leave for others.
+    fn spared(&self, w: usize) -> u32 {
+        if self.is_wall(w) && !self.is_breached(w) {
+            KEPT_FROM_WALLS
+        } else {
+            0
+        }
+    }
+
+    /// Claims the next few voxels of the best building site. If it is urgent, only gates without
+    /// doors will do.
+    fn take_job(&mut self, i: usize, urgent: bool) -> bool {
         let me = self.villagers[i].cell();
         let team = self.villagers[i].team;
+        if urgent && !(0..self.work.len()).any(|w| self.work[w].team == team && self.is_breached(w))
+        {
+            return false;
+        }
         let stock = self.teams[team].stock;
         let mut crowd = vec![0usize; self.work.len()];
         for v in &self.villagers {
@@ -473,14 +499,14 @@ impl Settlement {
         let best = (0..self.work.len())
             .filter(|&w| {
                 let work = &self.work[w];
-                if work.team != team {
+                if work.team != team || urgent && !self.is_breached(w) {
                     return false;
                 }
                 let Some(e) = work.edits.front() else {
                     return false;
                 };
-                let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
-                let supplied = e.voxel.material().is_none_or(|m| stock.of(m) > spare);
+                let supplied = e.voxel.material();
+                let supplied = supplied.is_none_or(|m| stock.of(m) > self.spared(w));
                 supplied
                     && !self.fires.hot.contains(&w)
                     && self.is_clear(w)
@@ -503,7 +529,7 @@ impl Settlement {
         // whatever each of them needs.
         let load = self.voxels_per_load(w);
         let most = load * self.loads_per_trip(w);
-        let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
+        let spare = self.spared(w);
         let mut edits: VecDeque<Edit> = VecDeque::new();
         let mut fetch = None;
         while let Some(e) = self.work[w].edits.front() {
