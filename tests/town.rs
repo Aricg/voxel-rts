@@ -28,25 +28,15 @@ fn run(t: &mut Settlement, seconds: f32) {
     }
 }
 
-/// Runs until nothing is left to build, and fails if that takes too long.
 /// Brings a town up to a number of people, for tests in which its homes could not hold enough.
 fn settle(t: &mut Settlement, team: usize, people: usize) {
-    let fresh = Settlement::with_rival(7);
-    let mut id = t
-        .villagers
-        .iter()
-        .map(|v| v.id)
-        .max()
-        .unwrap_or(0)
-        .max(9999);
+    let c = t.teams[team].hearth + ivec2(3, 3);
     while t.population(team) < people {
-        let mut v = fresh.people(team).next().unwrap().clone();
-        id += 1;
-        v.id = id;
-        t.villagers.push(v);
+        t.add_villager(team, c, 0);
     }
 }
 
+/// Runs until nothing is left to build, and fails if that takes too long.
 fn finish(t: &mut Settlement) {
     run(t, 1.0);
     for _ in 0..1200 {
@@ -1256,7 +1246,10 @@ fn rival_home(t: &mut Settlement, at: IVec2) {
     for _ in 0..900 {
         run(t, 1.0);
         let done = |s: &Site| s.team == RIVAL && s.cells.contains(&at);
-        if t.homes().any(|(_, s)| done(s)) && t.plan.front.side(at) == Some(RIVAL) {
+        let near = |p: &IVec3| (ivec2(p.x, p.z) - at).abs().max_element() <= 4;
+        let mut home = t.blueprint.parts.iter().filter(|(p, _)| near(p));
+        let built = home.all(|(p, part)| t.world.get(*p) == part.voxel);
+        if built && t.homes().any(|(_, s)| done(s)) && t.plan.front.side(at) == Some(RIVAL) {
             return;
         }
     }
@@ -1285,6 +1278,42 @@ fn soldiers_burn_down_enemy_homes_on_their_side() {
     run(&mut t, 5.0);
     let raids = |v: &voxel_rts::sim::Villager| matches!(v.activity, Activity::Raid { .. });
     assert!(!t.villagers.iter().any(raids));
+}
+
+#[test]
+fn soldiers_burn_down_enemy_fields_in_any_season() {
+    std::thread::scope(|s| {
+        // Starting while the crops are green, and when there is only the fence.
+        for season in [Season::Summer, Season::Winter] {
+            s.spawn(move || {
+                let mut t = garrison();
+                t.teams[PLAYER].soldier_share = 0;
+                let at = t.teams[PLAYER].hearth - ivec2(20, 60);
+                assert!(t.paint(RIVAL, Tool::Farm, at, 13));
+                run(&mut t, 1.0);
+                run_to(&mut t, Season::Spring);
+                run_to(&mut t, season);
+                assert_eq!(t.plan.get(at), Cell::Farm);
+                assert_eq!(t.plan.front.pull_side(at), Some(PLAYER));
+                let sown = |c: &&voxel_rts::sim::farm::Crop| matches!(c.growth, Growth::Growing(_));
+                let crops = t
+                    .fields
+                    .crops()
+                    .filter(|c| (c.bed.cell - at).abs().max_element() < 7);
+                assert_eq!(crops.filter(sown).count() > 0, season == Season::Summer);
+                // Nobody to go after, and nobody to put the fire out.
+                t.villagers.retain(|v| v.team == PLAYER);
+                t.teams[PLAYER].soldier_share = 50;
+                for _ in 0..300 {
+                    run(&mut t, 1.0);
+                    if t.plan.get(at) == Cell::Empty {
+                        return;
+                    }
+                }
+                panic!("still there in {season:?}");
+            });
+        }
+    });
 }
 
 #[test]
@@ -1406,6 +1435,36 @@ fn soldiers_in_the_red_line_burn_any_home_in_range() {
     }
     assert!(burning, "no fire arrows");
     assert_eq!(t.plan.get(at), Cell::Empty, "still there");
+}
+
+#[test]
+fn soldiers_in_the_red_line_shoot_at_people_and_homes_alike() {
+    let mut t = garrison();
+    let at = t.teams[PLAYER].hearth - ivec2(20, 60);
+    rival_home(&mut t, at);
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 2.0);
+    for c in stroke(at - ivec2(4, 16), at + ivec2(4, -16)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    run(&mut t, 60.0);
+    t.aggression = 20;
+    let before = t.teams[RIVAL].lost;
+    let (mut people, mut homes) = (0, 0);
+    for _ in 0..30 * 30 {
+        // Too far away for a spear.
+        let c = at + ivec2(8, 0);
+        let y = t.world.surface(c) as f32 + 1.0;
+        for v in t.villagers.iter_mut().filter(|v| v.team == RIVAL) {
+            v.pos = vec3(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+        }
+        t.tick();
+        people += usize::from(t.arrows(0.0).any(|a| !a.2));
+        homes += usize::from(t.arrows(0.0).any(|a| a.2));
+    }
+    assert!(people > 0, "nobody shot at people");
+    assert!(homes > 0, "nobody shot at the home");
+    assert!(t.teams[RIVAL].lost > before);
 }
 
 #[test]

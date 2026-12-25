@@ -1,10 +1,11 @@
-//! Arrows: soldiers on top of a wall shoot at anyone from another town who comes close, and those on
-//! the ground at people past the front line. Burning ones are for buildings, picked in `raid`.
+//! Arrows: soldiers on a wall, and with any aggression those on the ground too, shoot at anyone from
+//! another town in range. Burning ones are for buildings, picked in `raid`.
 
 use bevy::math::{IVec2, IVec3, Vec3};
 use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
+use super::raid::Target;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -17,6 +18,11 @@ const SECONDS_PER_SHOT: f32 = 2.5;
 const ARC: f32 = 0.15;
 /// The chance that the battlements stop an arrow meant for a soldier on a wall.
 const COVER: f32 = 0.5;
+/// How likely a soldier is to pick each of these when all are in range: other soldiers most of all,
+/// then villagers, who put fires out, and then buildings and fields.
+const ODDS_SOLDIER: f32 = 6.0;
+const ODDS_VILLAGER: f32 = 3.0;
+const ODDS_BUILDING: f32 = 1.0;
 
 /// What an arrow was shot at.
 #[derive(Clone, Copy)]
@@ -73,13 +79,6 @@ impl Settlement {
         (from - to).length_squared() <= self.reach().pow(2)
     }
 
-    /// Whether a soldier at one cell shoots at people at another: anyone close by, and further away
-    /// only those whom the team's soldiers are out to attack.
-    pub(super) fn can_shoot(&self, team: TeamId, from: IVec2, to: IVec2) -> bool {
-        (from - to).length_squared() <= RANGE * RANGE
-            || self.is_in_range(from, to) && self.is_hunted(team, to)
-    }
-
     /// Whether a team's arrows may hit someone. Unlike a spear, they do so on either side of the
     /// front line. Soldiers on a wall are only hit from another.
     fn is_target(&self, team: TeamId, enemy: usize, from_wall: bool) -> bool {
@@ -90,37 +89,71 @@ impl Settlement {
         from_wall || !self.is_on_wall(v)
     }
 
-    /// Has everyone on a wall who is ready shoot at the nearest enemy that nobody has shot at yet.
-    pub(super) fn shoot(&mut self) {
+    /// Has every soldier who is ready shoot at an enemy that nobody has shot at yet. Whoever is after
+    /// a soldier comes first, and otherwise it is a matter of luck. Some leave people alone, to shoot
+    /// at one of their team's `targets` instead.
+    pub(super) fn shoot(&mut self, targets: &[Vec<Target>]) {
         let mut hunted: HashSet<u32> = HashSet::default();
         for arrow in &self.arrows {
             if let Mark::Person(enemy) = arrow.mark {
                 hunted.insert(enemy);
             }
         }
-        for team in 0..self.teams.len() {
+        for (team, targets) in targets.iter().enumerate() {
             let archers: Vec<usize> = (0..self.villagers.len())
                 .filter(|&i| {
                     let v = &self.villagers[i];
-                    v.team == team && v.next_shot <= self.elapsed && self.is_on_wall(v)
+                    v.team == team
+                        && v.next_shot <= self.elapsed
+                        && (self.is_on_wall(v) || self.aggression > 0 && self.stands_ready(v))
                 })
                 .collect();
             if archers.is_empty() {
                 continue;
             }
-            let targets: Vec<usize> = (0..self.villagers.len())
+            let enemies: Vec<usize> = (0..self.villagers.len())
                 .filter(|&e| self.is_target(team, e, true))
                 .collect();
             for i in archers {
                 let me = self.villagers[i].cell();
+                let from_wall = self.is_on_wall(&self.villagers[i]);
                 let far = |e: &usize| (self.villagers[*e].cell() - me).length_squared();
-                let near = targets.iter().copied().filter(|&e| {
+                let near = enemies.iter().copied().filter(|&e| {
                     let v = &self.villagers[e];
                     !hunted.contains(&v.id)
                         && !self.has_stormed(team, e)
-                        && self.can_shoot(team, me, v.cell())
+                        && self.is_target(team, e, from_wall)
+                        && self.is_in_range(me, v.cell())
                 });
-                let Some(e) = near.min_by_key(far) else {
+                let near: Vec<usize> = near.collect();
+                let nearest = |wanted: &dyn Fn(usize) -> bool| {
+                    near.iter().copied().filter(|e| wanted(*e)).min_by_key(far)
+                };
+                let threat = nearest(&|e| self.threatens(team, e));
+                let soldier = nearest(&|e| self.villagers[e].soldier);
+                let villager = nearest(&|e| !self.villagers[e].soldier);
+                let tempted = targets
+                    .iter()
+                    .any(|t| self.is_near_any(&[me], &self.blueprint.sites[t.site].cells));
+                let mut odds = vec![(soldier, ODDS_SOLDIER), (villager, ODDS_VILLAGER)];
+                odds.retain(|(e, _)| e.is_some());
+                if tempted {
+                    odds.push((None, ODDS_BUILDING));
+                }
+                let choice = match (threat, &odds[..]) {
+                    (Some(e), _) => Some(e),
+                    (None, []) => None,
+                    (None, [(only, _)]) => *only,
+                    (None, _) => {
+                        let mut luck = self.rng.unit() * odds.iter().map(|o| o.1).sum::<f32>();
+                        let pick = odds.iter().find(|(_, share)| {
+                            luck -= share;
+                            luck < 0.0
+                        });
+                        pick.or(odds.first()).and_then(|(e, _)| *e)
+                    }
+                };
+                let Some(e) = choice else {
                     continue;
                 };
                 hunted.insert(self.villagers[e].id);
@@ -142,7 +175,7 @@ impl Settlement {
         let at = self.villagers[enemy].cell();
         // If the line has moved past them, they fall back first.
         let astray = self.plan.front.is_off_limits(team, me);
-        if !astray && self.can_shoot(team, me, at) {
+        if !astray && self.is_in_range(me, at) {
             self.villagers[i].face(at);
             if self.villagers[i].next_shot <= self.elapsed {
                 self.shoot_at(i, enemy);
@@ -163,7 +196,10 @@ impl Settlement {
     /// Whether a burning arrow is on its way to a part of the blueprint.
     pub(super) fn is_torched(&self, site: usize) -> bool {
         self.arrows.iter().any(|a| match a.mark {
-            Mark::Timber(p) => self.blueprint.parts.get(&p).is_some_and(|p| p.site == site),
+            Mark::Timber(p) => match self.blueprint.parts.get(&p) {
+                Some(part) => part.site == site,
+                None => self.blueprint.sites[site].cells.contains(&cell_of(p)),
+            },
             Mark::Person(_) => false,
         })
     }

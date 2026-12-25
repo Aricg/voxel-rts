@@ -191,7 +191,9 @@ impl Voxel {
             RoofBrown => 0.6,
             Needles | Branch | Timber | RidgeBlue | RidgeRed | Fence | StackWood | Barrel
             | ClothBlue | ClothRed => 0.5,
-            Trunk | StackFood | Bush => 0.4,
+            // Stubble does not burn: it is what a fire leaves of a crop.
+            WheatGreen => 0.5,
+            Trunk | StackFood | Bush | Sprout | GreensYoung | PumpkinVine | Greens | Pumpkin => 0.4,
             Leaves => 0.35,
             Plaster => 0.3,
             // Tiles, slates and windows do not burn, but they come down with what holds them.

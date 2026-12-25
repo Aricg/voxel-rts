@@ -139,6 +139,13 @@ impl Settlement {
         }
     }
 
+    /// The plant on a bed, if one stands there that burns.
+    pub(super) fn dry_crop(&self, c: IVec2) -> Option<IVec3> {
+        let at = self.fields.crops.get(&(c.y, c.x))?.at();
+        let v = self.world.get(at);
+        (v.is_crop() && v.tinder() > 0.0).then_some(at)
+    }
+
     pub(super) fn tick_fields(&mut self) {
         self.fields.since_look += STEP;
         if self.fields.since_look < SECONDS_BETWEEN_LOOKS {

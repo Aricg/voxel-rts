@@ -1,4 +1,4 @@
-//! Raids: soldiers burn down the other town's homes and storage on their own side of the front
+//! Raids: soldiers burn down the other town's homes, storage and fields on their own side of the front
 //! line, and as far past it as their aggression goes. Those on a wall shoot from
 //! there if they can, and otherwise two of them walk up to it. With any aggression at all, soldiers
 //! also shoot at every building in range of where they stand.
@@ -22,8 +22,8 @@ const MARGIN: i32 = 4;
 const FIREBREAK: i32 = 8;
 
 /// A building that a team wants gone.
-struct Target {
-    site: usize,
+pub(super) struct Target {
+    pub(super) site: usize,
     /// Whether soldiers walk up to it, and not only shoot if they happen to be in range.
     sought: bool,
     /// Whatever still stands of it and burns.
@@ -32,7 +32,7 @@ struct Target {
 
 impl Settlement {
     /// Buildings of other towns that soldiers of a team are to burn down.
-    fn raid_targets(&self, team: TeamId) -> Vec<Target> {
+    pub(super) fn raid_targets(&self, team: TeamId) -> Vec<Target> {
         let archers: Vec<IVec2> = self
             .people(team)
             .filter(|v| self.aggression > 0 && self.stands_ready(v))
@@ -41,7 +41,7 @@ impl Settlement {
         // Which buildings are targets, and whether they are worth a walk.
         let mut wanted: HashMap<usize, bool> = HashMap::default();
         for (i, s) in self.blueprint.sites.iter().enumerate() {
-            if s.team == team || !matches!(s.kind, SiteKind::Home | SiteKind::Yard) {
+            if s.team == team || !s.kind.is_raided() {
                 continue;
             }
             let sought = self.is_raidable(team, i);
@@ -66,6 +66,14 @@ impl Settlement {
                 }
             }
         }
+        // Crops are not in the blueprint.
+        for &site in wanted.keys() {
+            let s = &self.blueprint.sites[site];
+            if s.kind == SiteKind::Farm {
+                let crops = s.cells.iter().filter_map(|c| self.dry_crop(*c));
+                standing.entry(site).or_default().extend(crops);
+            }
+        }
         let targets = standing
             .into_iter()
             .filter(|(_, timber)| !timber.is_empty());
@@ -80,14 +88,15 @@ impl Settlement {
         targets
     }
 
-    /// Whether a soldier has nothing better to do than to shoot at a building in range: they stand
-    /// still, in the red line or on guard.
-    fn stands_ready(&self, v: &Villager) -> bool {
-        v.soldier && matches!(v.activity, Activity::Idle | Activity::Patrol) && v.steps_left() == 0
+    /// Whether a soldier has nothing better to do than to shoot at whatever is in range: they stand
+    /// still, in the red line, on guard or on a raid.
+    pub(super) fn stands_ready(&self, v: &Villager) -> bool {
+        use Activity::{Idle, Patrol, Raid};
+        v.soldier && matches!(v.activity, Idle | Patrol | Raid { .. }) && v.steps_left() == 0
     }
 
     /// Whether arrows from any of these places could reach the bounds of a building.
-    fn is_near_any(&self, archers: &[IVec2], cells: &[IVec2]) -> bool {
+    pub(super) fn is_near_any(&self, archers: &[IVec2], cells: &[IVec2]) -> bool {
         let Some(lo) = cells.iter().copied().reduce(IVec2::min) else {
             return false;
         };
@@ -118,9 +127,8 @@ impl Settlement {
     }
 
     /// Sends soldiers to the targets, calls them back once those are gone, and has them shoot.
-    pub(super) fn raid(&mut self) {
-        for team in 0..self.teams.len() {
-            let targets = self.raid_targets(team);
+    pub(super) fn raid(&mut self, targets: Vec<Vec<Target>>) {
+        for (team, targets) in targets.into_iter().enumerate() {
             for i in 0..self.villagers.len() {
                 let v = &self.villagers[i];
                 if v.team == team

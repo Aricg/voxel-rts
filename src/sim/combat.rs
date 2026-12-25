@@ -4,8 +4,8 @@
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
 
-use super::blueprint::SiteKind;
 use super::plan::stamp;
+use super::raid::Target;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -26,7 +26,7 @@ const SECONDS_PER_BLOW: f32 = 0.8;
 const DEADLY: f32 = 0.5;
 /// How far soldiers across the front line go to meet an enemy, in cells.
 const MEETS: i32 = 10;
-/// A home or storage that soldiers burn down is a ruin once this share of what burns is gone.
+/// What soldiers burn down is a ruin once this share of what burns is gone.
 const RUINED: f32 = 0.75;
 /// How many seconds a building counts as hit by a burning arrow.
 const SMOULDERS: f32 = 120.0;
@@ -63,9 +63,11 @@ impl Settlement {
             return;
         }
         self.until_look = SECONDS_BETWEEN_LOOKS;
-        self.shoot();
+        let teams = 0..self.teams.len();
+        let targets: Vec<Vec<Target>> = teams.map(|team| self.raid_targets(team)).collect();
+        self.shoot(&targets);
         // Buildings go first, or people about past the line would keep every soldier busy.
-        self.raid();
+        self.raid(targets);
         self.call_to_arms();
         self.clear_ruins();
     }
@@ -100,7 +102,7 @@ impl Settlement {
     }
 
     /// Whether someone is after a soldier of this team, who may then fight back anywhere.
-    fn threatens(&self, team: TeamId, enemy: usize) -> bool {
+    pub(super) fn threatens(&self, team: TeamId, enemy: usize) -> bool {
         let Activity::Attack { enemy: victim } = self.villagers[enemy].activity else {
             return false;
         };
@@ -171,9 +173,7 @@ impl Settlement {
                             && !self.plan.front.is_off_limits(team, v.cell());
                         // Whoever can shoot them stays up on the wall, until they are up there too.
                         (meets || snipes)
-                            && !(!stormed
-                                && self.can_shoot(team, v.cell(), at)
-                                && self.is_on_wall(v))
+                            && !(!stormed && self.is_in_range(v.cell(), at) && self.is_on_wall(v))
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
                     let Some(i) = ready.min_by_key(far) else {
@@ -306,7 +306,7 @@ impl Settlement {
         self.villagers[i].drop_load();
     }
 
-    /// Erases homes and storage that burning arrows have hit once most of what burns is gone, so
+    /// Erases homes, storage and fields that burning arrows have hit once most of what burns is gone, so
     /// that nobody rebuilds them. Soldiers erase nothing just by being near.
     fn clear_ruins(&mut self) {
         let now = self.elapsed;
@@ -319,14 +319,12 @@ impl Settlement {
         let hit: HashSet<IVec2> = hit.collect();
         let sites = self.blueprint.sites.iter().enumerate();
         let suspects: HashSet<usize> = sites
-            .filter(|(_, s)| {
-                matches!(s.kind, SiteKind::Home | SiteKind::Yard)
-                    && s.cells.iter().any(|c| hit.contains(c))
-            })
+            .filter(|(_, s)| s.kind.is_raided() && s.cells.iter().any(|c| hit.contains(c)))
             .map(|(i, _)| i)
             .collect();
         // How much there should be of each site that burns, and how much there is.
-        let mut timber: HashMap<usize, (usize, usize)> = HashMap::default();
+        let mut timber: HashMap<usize, (usize, usize)> =
+            suspects.iter().map(|i| (*i, (0, 0))).collect();
         for (&at, part) in &self.blueprint.parts {
             if suspects.contains(&part.site) && part.voxel.tinder() > 0.0 {
                 let (wanted, stands) = timber.entry(part.site).or_default();
@@ -336,8 +334,16 @@ impl Settlement {
         }
         let mut doomed: Vec<IVec2> = Vec::new();
         for (i, (wanted, stands)) in timber {
-            if stands as f32 <= wanted as f32 * (1.0 - RUINED) {
-                doomed.extend(&self.blueprint.sites[i].cells);
+            let site = &self.blueprint.sites[i];
+            // Of a field both the fence and the crops have to go. Bare beds have nothing to lose.
+            let crops = site
+                .cells
+                .iter()
+                .filter(|c| self.dry_crop(**c).is_some())
+                .count();
+            let is_left = |stands: usize, of: usize| stands as f32 > of as f32 * (1.0 - RUINED);
+            if !is_left(stands, wanted) && !is_left(crops, site.cells.len()) {
+                doomed.extend(&site.cells);
             }
         }
         if !doomed.is_empty() {

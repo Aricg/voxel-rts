@@ -114,7 +114,8 @@ soldiers may attack them, and they fight back.
 
 The **Aggression** slider sets how many voxels past the front line soldiers attack, from 0 to 100. It
 starts at 20, takes effect at once and goes for both towns. Within that distance they shoot at people
-and set homes and storage on fire, without crossing the line: they walk up to it and shoot from there.
+and set homes, storage and fields on fire, without crossing the line: they walk up to it and shoot
+from there.
 Arrows fly 16 voxels plus the aggression, so they reach that far, and soldiers on a wall make use of
 that too. At 0 soldiers keep to their own side, apart from those on a wall, as described below.
 
@@ -129,13 +130,15 @@ The two nearest soldiers go after each intruder. A blow either kills or sends th
 with even odds. Whoever runs drops their load and is let go. Someone else takes over the work of the
 dead, and newcomers replace them while there are homes and food.
 
-Soldiers also burn down the other town's homes and storage on their own side of the line. Those on a
+Soldiers also burn down the other town's homes, storage and fields on their own side of the line. Those on a
 wall within 16 voxels shoot fire arrows from there, and otherwise two walk up and do it. Once fire
 arrows have hit a building and three quarters of what burns is gone, the rest is erased, so it is not
-rebuilt. Nothing else erases what a town has painted, however near the soldiers are.
+rebuilt. A field is erased once three quarters of both its fence and its crops are gone. Nothing else erases what a town has painted, however near the soldiers are.
 
 Unless the aggression is 0, soldiers who stand guard or hold a rally line also shoot fire arrows at any
-home or storage in range of where they are, however far past the line it is.
+home, storage or field in range of where they are, however far past the line it is. They shoot at people in
+range too. Each shot is partly luck: other soldiers are twice as likely to be picked as
+villagers, and villagers three times as likely as buildings and fields. Whoever attacks a soldier comes first.
 
 They hold their fire within eight voxels of your own homes, storage and fields, but trees may still
 carry a fire further. Town walls do not burn.
@@ -210,7 +213,7 @@ new homes, but it never changes one that is already there, so homes stay one sto
 
 ## Fire
 
-Wood, thatch, ripe wheat and trees burn, and sparks carry fire downwind over small gaps. Stone does
+Wood, thatch, crops and trees burn, and sparks carry fire downwind over small gaps. Stone does
 not burn, and sparks cannot pass a town wall that stands higher than the flames. When a fire near
 the town is noticed, up to three quarters of the villagers run for water, from the well in the first
 storage or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt

@@ -299,7 +299,8 @@ impl Settlement {
         s
     }
 
-    fn add_villager(&mut self, team: TeamId, c: IVec2, look: u32) {
+    /// Adds one person to a town.
+    pub fn add_villager(&mut self, team: TeamId, c: IVec2, look: u32) {
         let v = Villager::new(&self.world, self.next_id, team, c, look);
         self.next_id += 1;
         self.villagers.push(v);

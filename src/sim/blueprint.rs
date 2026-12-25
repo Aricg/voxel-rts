@@ -68,6 +68,11 @@ impl SiteKind {
     pub fn is_building(self) -> bool {
         matches!(self, Self::Home | Self::Yard | Self::Wall)
     }
+
+    /// Whether soldiers of the other town burn it down.
+    pub(super) fn is_raided(self) -> bool {
+        matches!(self, Self::Home | Self::Yard | Self::Farm)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
