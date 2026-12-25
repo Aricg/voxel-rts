@@ -17,6 +17,7 @@ cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
 cargo test                      # building rules and villagers, without a window
 cargo run --example growth      # how the two towns develop, as numbers
+cargo run --example war         # how the rival's attacks go, as numbers
 ```
 
 The first build compiles the engine and takes several minutes. Later builds take seconds.
@@ -27,8 +28,9 @@ The first build compiles the engine and takes several minutes. Later builds take
 | --- | --- |
 | Left-drag | Paint |
 | First slider, top left | Share people out between workers and soldiers |
-| Second slider, top left | How far past the front line soldiers attack |
-| Third slider, top left | Most people per town, to find out when the game slows down |
+| Second slider, top left | How far past the front line your soldiers attack |
+| Third slider, top left | How often and how strongly the rival attacks |
+| Fourth slider, top left | Most people per town, to find out when the game slows down |
 | 1, 2, 3, 4, 5, 6, 7, 8 | Path, homes, storage, farm, walls, fire, erase, rally |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
@@ -115,8 +117,8 @@ Soldiers attack anyone from the other town who is on their side of the front lin
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
 soldiers may attack them, and they fight back.
 
-The **Aggression** slider sets how many voxels past the front line soldiers attack, from 0 to 100. It
-starts at 20, takes effect at once and goes for both towns. Within that distance they shoot at people
+The **Aggression** slider sets how many voxels past the front line your soldiers attack, from 0 to 100. It
+starts at 20 and takes effect at once. The rival has its own, which stays at 20. Within that distance they shoot at people
 and set homes, storage and fields on fire, without crossing the line: they walk up to it and shoot
 from there.
 Arrows fly 16 voxels plus the aggression, so they reach that far, and soldiers on a wall make use of
@@ -182,10 +184,24 @@ that applies:
 3. A field that nothing leads to: paint a path to it.
 4. Homes are full: paint another by a street, or a new street if there is no room.
 5. Storage is full: paint another.
-6. Two dozen people or more and stone to spare: paint a wall around the town.
+6. A dozen people or more and stone to spare, unless attacks are off: paint a short stretch of wall
+   towards you, for its first soldiers. This comes before homes.
+7. Two dozen people or more and stone to spare: paint a wall around the town.
 
-Once it has a wall, a fifth of its people are soldiers. Its own people never cross the front line, so
-until the aggression reaches them only yours are at risk.
+Once it has a wall, a fifth of its people are soldiers. Its workers never cross the front line, but
+its soldiers do when they attack.
+
+It attacks with a rally line, like yours but not shown. It calls up more soldiers, leaves about a
+quarter of them at home, and gathers the rest some 45 voxels from your nearest building. Then they
+move up and burn it, or the doors of a gate if that is nearer, and go on to the next. They go home when more than half
+have died or run, or when time is up. The panel shows how many are coming.
+
+The first attack comes 12 to 16 minutes into a game, with up to four soldiers for a little over a
+minute. Each later one may bring two more and last 45 seconds longer, up to five minutes.
+
+The **Rival attacks** slider sets how often they come and how many are called up. It starts at 50%,
+which leaves five minutes between attacks. At 100% it is two minutes, and at 0 there are none, and those
+under way turn back.
 
 ## The front line
 
@@ -258,6 +274,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |
 | `src/sim/rival.rs` | The rules the computer paints by |
+| `src/sim/attack.rs` | When and where the computer attacks |
 | `src/game/` | Window, camera, brush, meshes and toolbar |
 
 `src/sim` does not use the window or renderer, so new rules can be tested in `tests/town.rs`.

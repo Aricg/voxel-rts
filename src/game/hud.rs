@@ -70,6 +70,8 @@ const PEOPLE_STEP: f32 = 40.0;
 /// The far end of the slider for the soldiers' aggression in voxels, and its steps.
 const MOST_AGGRESSION: f32 = 100.0;
 const AGGRESSION_STEP: f32 = 5.0;
+/// The slider for the rival's attacks moves in steps of this many percent.
+const ATTACK_STEP: f32 = 10.0;
 /// Seconds between updates of the frame rate.
 const READING: f32 = 0.5;
 
@@ -83,6 +85,13 @@ struct AggressionDial;
 
 #[derive(Component)]
 struct AggressionLabel;
+
+/// Marks the slider for the rival's attacks, and its handle.
+#[derive(Component)]
+struct AttackDial;
+
+#[derive(Component)]
+struct AttackLabel;
 
 /// Marks the slider for the most people per town, and its handle.
 #[derive(Component)]
@@ -112,6 +121,7 @@ pub fn plugin(app: &mut App) {
             show_settings,
             show_jobs,
             show_aggression,
+            show_attacks,
             show_cap,
             show_strain,
         ),
@@ -169,6 +179,7 @@ fn setup(mut commands: Commands) {
             };
             p.spawn(row()).with_children(job_slider);
             p.spawn(row()).with_children(aggression_slider);
+            p.spawn(row()).with_children(attack_slider);
             p.spawn(row()).with_children(cap_slider);
             p.spawn((
                 Strain,
@@ -280,7 +291,7 @@ fn job_slider(row: &mut ChildSpawnerCommands) {
     row.spawn((Job::Soldier, label("", 14.0, TEXT)));
 }
 
-/// How far past the front line soldiers of both towns attack.
+/// How far past the front line your soldiers attack.
 fn aggression_slider(row: &mut ChildSpawnerCommands) {
     let left = Node {
         width: px(104),
@@ -295,10 +306,26 @@ fn aggression_slider(row: &mut ChildSpawnerCommands) {
     )
     .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
         let voxels = (change.value / AGGRESSION_STEP).round() * AGGRESSION_STEP;
-        town.0.aggression = voxels as u32;
+        town.0.teams[PLAYER].aggression = voxels as u32;
     })
     .with_child(thumb(AggressionDial));
     row.spawn((AggressionLabel, label("", 14.0, TEXT)));
+}
+
+/// How often and how strongly the rival attacks.
+fn attack_slider(row: &mut ChildSpawnerCommands) {
+    let left = Node {
+        width: px(104),
+        ..default()
+    };
+    row.spawn((label("Rival attacks", 14.0, TEXT), left));
+    slider(row, AttackDial, SliderRange::new(0.0, 100.0), ATTACK_STEP)
+        .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+            let percent = (change.value / ATTACK_STEP).round() * ATTACK_STEP;
+            town.0.attacks = percent as u32;
+        })
+        .with_child(thumb(AttackDial));
+    row.spawn((AttackLabel, label("", 14.0, TEXT)));
 }
 
 /// The most people each town can have.
@@ -481,7 +508,7 @@ fn show_aggression(
     mut thumb: Single<&mut Node, (With<SliderThumb>, With<AggressionDial>)>,
     mut text: Single<&mut Text, With<AggressionLabel>>,
 ) {
-    let voxels = town.0.aggression as f32;
+    let voxels = town.0.teams[PLAYER].aggression as f32;
     let (slider, value) = *slider;
     if value.0 != voxels {
         commands.entity(slider).insert(SliderValue(voxels));
@@ -491,6 +518,25 @@ fn show_aggression(
         thumb.left = left;
     }
     text.set_if_neq(Text(format!("{voxels} voxels")));
+}
+
+fn show_attacks(
+    mut commands: Commands,
+    town: Res<Town>,
+    slider: Single<(Entity, &SliderValue), With<AttackDial>>,
+    mut thumb: Single<&mut Node, (With<SliderThumb>, With<AttackDial>)>,
+    mut text: Single<&mut Text, With<AttackLabel>>,
+) {
+    let percent = town.0.attacks as f32;
+    let (slider, value) = *slider;
+    if value.0 != percent {
+        commands.entity(slider).insert(SliderValue(percent));
+    }
+    let left = px((percent / 100.0).min(1.0) * (SLIDER - THUMB));
+    if thumb.left != left {
+        thumb.left = left;
+    }
+    text.set_if_neq(Text(format!("{percent}%")));
 }
 
 fn show_cap(
@@ -642,6 +688,10 @@ fn show_settings(
     }
     if t.teams.len() > RIVAL {
         line += &format!("\nRival: {}", summary(t, RIVAL));
+        let attackers = t.attackers(RIVAL);
+        if attackers > 0 {
+            line += &format!("\nRival attack: {attackers} soldiers");
+        }
         line += &format!("\nYou hold {}% of the land", t.plan.front.share());
         let (ours, theirs) = (t.teams[PLAYER].lost, t.teams[RIVAL].lost);
         if ours + theirs > 0 {

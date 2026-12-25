@@ -6,6 +6,7 @@
 
 use bevy::math::{IVec2, ivec2};
 
+use super::attack::War;
 use super::blueprint::{SiteKind, is_near};
 use super::growth::TRIES;
 use super::plan::{Cell, Tool, stamp, stroke};
@@ -21,24 +22,33 @@ const BESIDE_YARD: i32 = 11;
 const LONGEST_LANE: i32 = 26;
 /// People a town has for each yard before it wants another.
 const PEOPLE_PER_YARD: usize = 20;
+/// When a town that means to attack puts up its first stretch of wall, and how long that is to
+/// either side of the middle.
+const PEOPLE_FOR_GUARDS: usize = 12;
+const STONE_FOR_GUARDS: u32 = 16;
+const HALF_A_STRETCH: i32 = 4;
 /// When a town is worth a wall, and how far from the hearth the wall may run.
 const PEOPLE_FOR_WALL: usize = 24;
 const STONE_FOR_WALL: u32 = 30;
 const NEAREST_WALL: i32 = 24;
 const FURTHEST_WALL: i32 = 46;
 /// Percentage of the people who are soldiers once there is a wall.
-const SOLDIERS: u32 = 20;
+pub(super) const SOLDIERS: u32 = 20;
 
 /// What the computer keeps in mind between ideas.
 #[derive(Debug, Default)]
 pub struct Brain {
     until_idea: f32,
+    /// Whether it has painted the short wall that its first soldiers stand on.
+    guarded: bool,
     walled: bool,
+    pub(super) war: War,
 }
 
 impl Settlement {
     pub(super) fn tick_rivals(&mut self) {
         for team in 0..self.teams.len() {
+            self.tick_war(team);
             let Some(brain) = &mut self.teams[team].brain else {
                 continue;
             };
@@ -62,6 +72,7 @@ impl Settlement {
         }
         let _ = self.feed_people(team)
             || self.reach_fields(team)
+            || self.post_guards(team)
             || self.house_people(team)
             || self.make_room_for_stock(team)
             || self.wall_town(team);
@@ -152,6 +163,57 @@ impl Settlement {
         self.teams[team].stock.wood >= self.stock_limit(team)
             && yards.count() * PEOPLE_PER_YARD < self.population(team)
             && (0..TRIES).any(|_| self.settle_plot(team, Tool::Yard))
+    }
+
+    /// Soldiers need a wall to serve on, so a town that means to attack does not wait for the one
+    /// around it: paint a short stretch towards the enemy, once.
+    fn post_guards(&mut self, team: TeamId) -> bool {
+        let done = self.teams[team].brain.as_ref();
+        if done.is_none_or(|b| b.guarded || b.walled)
+            || self.attacks == 0
+            || self.population(team) < PEOPLE_FOR_GUARDS
+            || self.teams[team].stock.stone < STONE_FOR_GUARDS
+        {
+            return false;
+        }
+        let hearth = self.teams[team].hearth;
+        let Some(enemy) = (0..self.teams.len()).find(|t| *t != team) else {
+            return false;
+        };
+        let way = self.teams[enemy].hearth - hearth;
+        let out = if way.x.abs() >= way.y.abs() {
+            ivec2(way.x.signum(), 0)
+        } else {
+            ivec2(0, way.y.signum())
+        };
+        let along = ivec2(out.y.abs(), out.x.abs());
+        let stretch = |far: i32, aside: i32| {
+            let middle = hearth + out * far + along * aside;
+            (
+                middle - along * HALF_A_STRETCH,
+                middle + along * HALF_A_STRETCH,
+            )
+        };
+        let clear = |(a, b): &(IVec2, IVec2)| {
+            stroke(*a, *b).flat_map(|c| stamp(c, 5)).all(|c| {
+                self.plan.get(c) == Cell::Empty
+                    && !self.world.is_water(c)
+                    && self.plan.is_home_ground(team, c)
+            })
+        };
+        let spots = (NEAREST_WALL..=FURTHEST_WALL)
+            .flat_map(|far| [0, 8, -8, 16, -16].map(|aside| stretch(far, aside)));
+        let Some((a, b)) = spots.into_iter().find(clear) else {
+            return false;
+        };
+        let painted = self.drag(team, Tool::Wall, 3, a, b);
+        if let Some(brain) = &mut self.teams[team].brain {
+            brain.guarded = painted;
+        }
+        if painted {
+            self.teams[team].soldier_share = SOLDIERS;
+        }
+        painted
     }
 
     /// The town has grown up: paint a wall around it, once. Streets that cross it become gates.

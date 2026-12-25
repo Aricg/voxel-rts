@@ -72,13 +72,13 @@ impl Settlement {
 
     /// How far arrows fly, in cells. It grows with the aggression, so that soldiers can hit
     /// everything they are meant to attack without crossing the front line.
-    pub(super) fn reach(&self) -> i32 {
-        RANGE + self.aggression as i32
+    pub(super) fn reach(&self, team: TeamId) -> i32 {
+        RANGE + self.teams[team].aggression as i32
     }
 
     /// Whether an arrow shot at one cell flies as far as another.
-    pub(super) fn is_in_range(&self, from: IVec2, to: IVec2) -> bool {
-        (from - to).length_squared() <= self.reach().pow(2)
+    pub(super) fn is_in_range(&self, team: TeamId, from: IVec2, to: IVec2) -> bool {
+        (from - to).length_squared() <= self.reach(team).pow(2)
     }
 
     /// Whether a team's arrows may hit someone. Unlike a spear, they do so on either side of the
@@ -107,7 +107,8 @@ impl Settlement {
                     let v = &self.villagers[i];
                     v.team == team
                         && v.next_shot <= self.elapsed
-                        && (self.is_on_wall(v) || self.aggression > 0 && self.stands_ready(v))
+                        && (self.is_on_wall(v)
+                            || self.teams[team].aggression > 0 && self.stands_ready(v))
                 })
                 .collect();
             if archers.is_empty() {
@@ -125,7 +126,7 @@ impl Settlement {
                     !hunted.contains(&v.id)
                         && !self.has_stormed(team, e)
                         && self.is_target(team, e, from_wall)
-                        && self.is_in_range(me, v.cell())
+                        && self.is_in_range(team, me, v.cell())
                 });
                 let near: Vec<usize> = near.collect();
                 let nearest = |wanted: &dyn Fn(usize) -> bool| {
@@ -137,7 +138,7 @@ impl Settlement {
                 // Gates come first in the list, and are shot at first too.
                 let tempted = targets
                     .iter()
-                    .find(|t| self.is_near_any(&[me], self.marks(t.site)));
+                    .find(|t| self.is_near_any(team, &[me], self.marks(t.site)));
                 let mut odds = vec![(soldier, ODDS_SOLDIER), (villager, ODDS_VILLAGER)];
                 odds.retain(|(e, _)| e.is_some());
                 if let Some(t) = tempted {
@@ -179,12 +180,12 @@ impl Settlement {
         let at = self.villagers[enemy].cell();
         // If the line has moved past them, they fall back first.
         let astray = self.plan.front.is_off_limits(team, me);
-        if !astray && self.is_in_range(me, at) {
+        if !astray && self.is_in_range(team, me, at) {
             self.villagers[i].face(at);
             if self.villagers[i].next_shot <= self.elapsed {
                 self.shoot_at(i, enemy);
             }
-        } else if self.walk_up(i, at, self.reach()) {
+        } else if self.walk_up(i, at, self.reach(team)) {
             // They will have moved by then, so look again half way.
             self.villagers[i].shorten_route();
         } else {

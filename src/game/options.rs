@@ -17,7 +17,8 @@ Usage: voxel-rts [options]
   --skip <seconds>      Let the town run this long before the window opens
   --fire <seconds>      Then set light to a home and let it burn this long
   --soldiers <percent>  Share of your people who serve once there is a wall (default 0)
-  --aggression <voxels> How far past the front line soldiers attack (default 20)
+  --aggression <voxels> How far past the front line your soldiers attack (default 20)
+  --attacks <percent>   How often and how strongly the rival attacks, 0 for never (default 50)
   --people <number>     Most people per town (default 80)
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
@@ -34,6 +35,7 @@ pub struct Options {
     fire: Option<f32>,
     soldiers: u32,
     aggression: Option<u32>,
+    attacks: Option<u32>,
     people: Option<usize>,
     shot: Option<String>,
     pub bench: Option<f32>,
@@ -65,6 +67,7 @@ impl Options {
                 "--fire" => out.fire = Some(number(value()?)?),
                 "--soldiers" => out.soldiers = number(value()?)?.clamp(0.0, 100.0) as u32,
                 "--aggression" => out.aggression = Some(number(value()?)?.max(0.0) as u32),
+                "--attacks" => out.attacks = Some(number(value()?)?.clamp(0.0, 100.0) as u32),
                 "--people" => out.people = Some(number(value()?)? as usize),
                 "--view" => out.view = Some((number(value()?)?, number(value()?)?)),
                 "--focus" => out.focus = Some(vec2(number(value()?)?, number(value()?)?)),
@@ -90,7 +93,10 @@ impl Options {
         }
         town.teams[PLAYER].soldier_share = self.soldiers;
         if let Some(voxels) = self.aggression {
-            town.aggression = voxels;
+            town.teams[PLAYER].aggression = voxels;
+        }
+        if let Some(percent) = self.attacks {
+            town.attacks = percent;
         }
         if let Some(people) = self.people {
             town.villager_cap = people.max(MAX_VILLAGERS);

@@ -48,7 +48,7 @@ impl Settlement {
     pub(super) fn raid_targets(&self, team: TeamId) -> Vec<Target> {
         let archers: Vec<IVec2> = self
             .people(team)
-            .filter(|v| self.aggression > 0 && self.stands_ready(v))
+            .filter(|v| self.teams[team].aggression > 0 && self.stands_ready(v))
             .map(|v| v.cell())
             .collect();
         // Which buildings are targets, and whether they are worth a walk.
@@ -60,7 +60,8 @@ impl Settlement {
             }
             let marks = self.marks(i);
             let sought = self.is_raidable(team, i);
-            if (sought || self.is_near_any(&archers, marks)) && !self.is_near_own(team, marks) {
+            if (sought || self.is_near_any(team, &archers, marks)) && !self.is_near_own(team, marks)
+            {
                 wanted.insert(i, sought);
             }
         }
@@ -112,14 +113,14 @@ impl Settlement {
     }
 
     /// Whether arrows from any of these places could reach the bounds of a building.
-    pub(super) fn is_near_any(&self, archers: &[IVec2], cells: &[IVec2]) -> bool {
+    pub(super) fn is_near_any(&self, team: TeamId, archers: &[IVec2], cells: &[IVec2]) -> bool {
         let Some(lo) = cells.iter().copied().reduce(IVec2::min) else {
             return false;
         };
         let hi = cells.iter().copied().reduce(IVec2::max).unwrap_or(lo);
         archers
             .iter()
-            .any(|c| self.is_in_range(*c, c.clamp(lo, hi)))
+            .any(|c| self.is_in_range(team, *c, c.clamp(lo, hi)))
     }
 
     fn middle_of(&self, site: usize) -> IVec2 {
@@ -171,7 +172,7 @@ impl Settlement {
         let cells = self.marks(target.site);
         let middle = self.middle_of(target.site);
         let far = |c: IVec2| (c - middle).length_squared();
-        let in_range = |c: IVec2| cells.iter().any(|q| self.is_in_range(c, *q));
+        let in_range = |c: IVec2| cells.iter().any(|q| self.is_in_range(team, c, *q));
         let mut archers: Vec<usize> = Vec::new();
         let mut raiders = 0;
         // Whether someone who stays where they are can see to it.
@@ -184,7 +185,7 @@ impl Settlement {
             raiders += usize::from(raids);
             if in_range(v.cell()) {
                 let up = self.is_on_wall(v);
-                let ready = self.aggression > 0 && self.stands_ready(v);
+                let ready = self.teams[team].aggression > 0 && self.stands_ready(v);
                 covered |= up || ready && v.rally.is_some();
                 if up || raids || ready {
                     archers.push(i);
@@ -211,7 +212,7 @@ impl Settlement {
                 let near = target
                     .timber
                     .iter()
-                    .filter(|p| self.is_in_range(me, p.xz()) && self.fires.can_catch(**p));
+                    .filter(|p| self.is_in_range(team, me, p.xz()) && self.fires.can_catch(**p));
                 let mark = near.min_by_key(|p| ((p.xz() - me).length_squared(), -p.y, p.z, p.x));
                 if let Some(&mark) = mark {
                     self.shoot_fire(i, mark);
@@ -242,7 +243,7 @@ impl Settlement {
     pub(super) fn approach(&mut self, i: usize, at: IVec2) {
         let (team, me) = (self.villagers[i].team, self.villagers[i].cell());
         let near = if self.is_across(team, at) {
-            self.reach() - MARGIN
+            self.reach(team) - MARGIN
         } else {
             STAND_OFF
         };

@@ -17,6 +17,13 @@ fn town() -> Settlement {
     t
 }
 
+/// Sets how far past the front line soldiers of both towns attack.
+fn aggression(t: &mut Settlement, voxels: u32) {
+    for team in &mut t.teams {
+        team.aggression = voxels;
+    }
+}
+
 fn drag(t: &mut Settlement, tool: Tool, size: i32, from: IVec2, to: IVec2) {
     for c in stroke(t.teams[PLAYER].hearth + from, t.teams[PLAYER].hearth + to) {
         t.paint(PLAYER, tool, c, size);
@@ -704,6 +711,7 @@ fn rivals() -> Settlement {
     let mut t = Settlement::with_rival(7);
     t.teams[PLAYER].growing = false;
     t.fires.accidents = false;
+    t.attacks = 0;
     t
 }
 
@@ -928,7 +936,7 @@ fn soldiers_move_to_the_wall_nearest_the_front_line() {
     t.fires.accidents = false;
     t.teams[PLAYER].soldier_share = 50;
     // Nobody is to leave the wall to shoot across the line.
-    t.aggression = 0;
+    aggression(&mut t, 0);
     let hearth = t.teams[PLAYER].hearth;
     // The rival is to the east, so a wall in the west only serves until there is a closer one.
     for (x, side) in [(-20, -1), (18, 1)] {
@@ -979,7 +987,8 @@ fn garrison() -> Settlement {
     t.teams[PLAYER].growing = false;
     t.teams[RIVAL].growing = false;
     t.fires.accidents = false;
-    t.aggression = 0;
+    t.attacks = 0;
+    aggression(&mut t, 0);
     drag(&mut t, Tool::Wall, 3, ivec2(18, -6), ivec2(18, 6));
     for _ in 0..600 {
         run(&mut t, 1.0);
@@ -1384,7 +1393,7 @@ fn aggression_burns_down_homes_past_the_front_line() {
     }
 
     // It takes effect as soon as the slider moves.
-    t.aggression = 100;
+    aggression(&mut t, 100);
     let mut burning = false;
     for _ in 0..300 * 30 {
         // Nobody puts the fire out.
@@ -1423,7 +1432,7 @@ fn soldiers_in_the_red_line_burn_any_home_in_range() {
         t.tick();
         assert!(!t.arrows(0.0).any(|a| a.2), "burnt without aggression");
     }
-    t.aggression = 1;
+    aggression(&mut t, 1);
     let mut burning = false;
     for _ in 0..300 * 30 {
         // Nobody puts the fire out.
@@ -1449,7 +1458,7 @@ fn soldiers_in_the_red_line_shoot_at_people_and_homes_alike() {
         t.paint(PLAYER, Tool::Rally, c, 1);
     }
     run(&mut t, 60.0);
-    t.aggression = 20;
+    aggression(&mut t, 20);
     let before = t.teams[RIVAL].lost;
     let (mut people, mut homes) = (0, 0);
     for _ in 0..30 * 30 {
@@ -1658,6 +1667,7 @@ fn gates_open_only_for_their_own_town() {
     t.teams[PLAYER].growing = false;
     t.teams[RIVAL].growing = false;
     t.fires.accidents = false;
+    t.attacks = 0;
     let corners = [
         ivec2(-24, -24),
         ivec2(24, -24),
@@ -1811,6 +1821,52 @@ fn soldiers_who_line_up_behind_a_wall_storm_it() {
     assert!(climbed);
 }
 
+/// Two growing towns, the rival's large enough for soldiers. Returns once it sends some out.
+fn invasion() -> Settlement {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.fires.accidents = false;
+    t.attacks = 100;
+    drag(&mut t, Tool::Home, 9, ivec2(20, 0), ivec2(20, 0));
+    settle(&mut t, RIVAL, 20);
+    t.teams[RIVAL].stock.stone = 200;
+    for _ in 0..900 {
+        run(&mut t, 1.0);
+        if t.attackers(RIVAL) > 0 {
+            return t;
+        }
+    }
+    panic!("the rival never attacked");
+}
+
+#[test]
+fn the_rival_attacks_and_goes_home_again() {
+    let mut t = invasion();
+    let mut burning = false;
+    for _ in 0..400 * 30 {
+        t.tick();
+        burning |= t.arrows(0.0).any(|a| a.2);
+        if t.attackers(RIVAL) == 0 {
+            break;
+        }
+    }
+    assert!(burning, "no fire arrows");
+    assert_eq!(t.attackers(RIVAL), 0, "it never ends");
+    assert!(t.teams[RIVAL].rally.is_empty());
+}
+
+#[test]
+fn turning_attacks_off_calls_the_soldiers_back() {
+    let mut t = invasion();
+    t.attacks = 0;
+    run(&mut t, 1.0);
+    assert!(t.teams[RIVAL].rally.is_empty());
+    for _ in 0..300 {
+        run(&mut t, 1.0);
+        assert_eq!(t.attackers(RIVAL), 0);
+    }
+}
+
 /// Has the rival finish a wall with a gate, with the player's soldiers off duty until it stands.
 fn rival_gate(t: &mut Settlement, at: IVec2) {
     t.teams[PLAYER].soldier_share = 0;
@@ -1844,7 +1900,7 @@ fn burnt_doors_let_the_enemy_through_until_they_are_repaired() {
     assert_eq!(hung(&t), 1);
     assert!(t.world.is_shut(PLAYER, outside, edge));
 
-    t.aggression = 100;
+    aggression(&mut t, 100);
     t.teams[PLAYER].soldier_share = 50;
     for _ in 0..300 {
         run(&mut t, 1.0);
@@ -1888,7 +1944,7 @@ fn soldiers_get_into_a_ring_wall_through_a_burnt_gate() {
     assert_eq!(t.plan.get(gate), Cell::Gate);
     t.villagers.retain(|v| v.team == PLAYER);
     settle(&mut t, PLAYER, 12);
-    t.aggression = 1;
+    aggression(&mut t, 1);
     t.teams[PLAYER].soldier_share = 50;
     run(&mut t, 2.0);
 

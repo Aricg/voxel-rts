@@ -5,6 +5,7 @@
 //! tests can run hours of play in seconds.
 
 mod arrows;
+mod attack;
 pub mod blueprint;
 mod climb;
 mod combat;
@@ -116,8 +117,10 @@ impl Stock {
     }
 }
 
-/// What [`Settlement::aggression`] starts at.
+/// What [`Team::aggression`] starts at.
 const AGGRESSION: u32 = 20;
+/// What [`Settlement::attacks`] starts at.
+const ATTACKS: u32 = 50;
 
 /// One town: where it began, what it owns, and how it is getting on.
 pub struct Team {
@@ -127,6 +130,9 @@ pub struct Team {
     pub growing: bool,
     /// Percentage of the town's people who are soldiers instead of workers, once it has walls.
     pub soldier_share: u32,
+    /// How many voxels past the front line the town's soldiers attack whatever they find. They
+    /// shoot across it, and still do not cross it themselves.
+    pub aggression: u32,
     /// Where soldiers stand, the nearest to the front line first.
     pub posts: Vec<Post>,
     /// Cells painted red, where soldiers line up instead.
@@ -159,6 +165,7 @@ impl Team {
             },
             growing: true,
             soldier_share: 0,
+            aggression: AGGRESSION,
             posts: Vec::new(),
             rally: Vec::new(),
             harvested: 0,
@@ -192,9 +199,8 @@ pub struct Settlement {
     /// The most people each town can have. When it drops below the number living there, nobody has to
     /// leave, but nobody new joins either.
     pub villager_cap: usize,
-    /// How many voxels past the front line soldiers of every town attack whatever they find. They
-    /// shoot across it, and still do not cross it themselves.
-    pub aggression: u32,
+    /// How often and how strongly a town that the computer leads attacks, from 0 for never to 100.
+    pub attacks: u32,
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
@@ -252,7 +258,7 @@ impl Settlement {
             revision: 0,
             elapsed: 0.0,
             villager_cap: MAX_VILLAGERS,
-            aggression: AGGRESSION,
+            attacks: ATTACKS,
             work: Vec::new(),
             touched: HashSet::default(),
             laid: HashMap::default(),

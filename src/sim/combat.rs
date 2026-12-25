@@ -46,14 +46,15 @@ impl Settlement {
 
     /// Whether a team's people have nothing to fear from the other town's soldiers at a cell.
     pub(super) fn is_safe(&self, team: TeamId, c: IVec2) -> bool {
-        let reach = self.aggression as i32;
+        let others = self.teams.iter().enumerate().filter(|(t, _)| *t != team);
+        let reach = others.map(|(_, t)| t.aggression as i32).max().unwrap_or(0);
         !self.is_over_the_line(team, c) && (reach == 0 || !self.plan.front.is_within(c, reach))
     }
 
     /// Whether a team's soldiers attack whatever is at a cell because of their aggression: on their
     /// own side, or not too far past the front line.
     pub(super) fn is_hunted(&self, team: TeamId, c: IVec2) -> bool {
-        let reach = self.aggression as i32;
+        let reach = self.teams[team].aggression as i32;
         reach > 0 && (!self.is_across(team, c) || self.plan.front.is_within(c, reach))
     }
 
@@ -173,7 +174,9 @@ impl Settlement {
                             && !self.plan.front.is_off_limits(team, v.cell());
                         // Whoever can shoot them stays up on the wall, until they are up there too.
                         (meets || snipes)
-                            && !(!stormed && self.is_in_range(v.cell(), at) && self.is_on_wall(v))
+                            && !(!stormed
+                                && self.is_in_range(team, v.cell(), at)
+                                && self.is_on_wall(v))
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
                     let Some(i) = ready.min_by_key(far) else {
