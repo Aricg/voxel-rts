@@ -13,6 +13,7 @@ Usage: voxel-rts [options]
   --seed <number>       World to generate (default 7)
   --demo                Start with a small village already painted
   --skip <seconds>      Let the town run this long before the window opens
+  --fire <seconds>      Then set light to a home and let it burn this long
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
   --shot <file.png>     Save a picture and quit
@@ -24,6 +25,7 @@ pub struct Options {
     seed: Option<u64>,
     demo: bool,
     skip: f32,
+    fire: Option<f32>,
     shot: Option<String>,
     pub bench: Option<f32>,
     pub no_vsync: bool,
@@ -50,6 +52,7 @@ impl Options {
                 }
                 "--demo" => out.demo = true,
                 "--skip" => out.skip = number(value()?)?,
+                "--fire" => out.fire = Some(number(value()?)?),
                 "--view" => out.view = Some((number(value()?)?, number(value()?)?)),
                 "--focus" => out.focus = Some(vec2(number(value()?)?, number(value()?)?)),
                 "--shot" => out.shot = Some(value()?),
@@ -69,6 +72,13 @@ impl Options {
         }
         for _ in 0..(self.skip / STEP) as u32 {
             town.tick();
+        }
+        if let Some(seconds) = self.fire {
+            let home = town.homes().next().map(|(_, s)| s.cells[s.cells.len() / 2]);
+            town.paint(Tool::Fire, home.unwrap_or(town.hearth), 3);
+            for _ in 0..(seconds / STEP) as u32 {
+                town.tick();
+            }
         }
         town
     }

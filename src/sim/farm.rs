@@ -127,6 +127,15 @@ impl Settlement {
         }
     }
 
+    /// Burns one plant down to stubble. The bed can be sown again next spring.
+    pub(super) fn lose_crop(&mut self, c: IVec2) {
+        if let Some(crop) = self.fields.get_mut(c) {
+            crop.growth = Growth::Stubble;
+            let at = crop.at();
+            self.world.set(at, Voxel::Stubble);
+        }
+    }
+
     pub(super) fn tick_fields(&mut self) {
         self.fields.since_look += STEP;
         if self.fields.since_look < SECONDS_BETWEEN_LOOKS {

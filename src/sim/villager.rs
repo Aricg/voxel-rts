@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use bevy::math::{IVec2, Vec2, Vec3, ivec2, vec2, vec3};
 
 use super::blueprint::{SiteKind, cell_of};
+use super::season::Calendar;
 use super::voxel::{Material, Voxel};
 use super::world::{WalkKind, World};
 use super::{Edit, STEP, Settlement, VOXELS_PER_LOAD};
@@ -38,6 +39,10 @@ pub enum Activity {
     Build,
     /// Sowing or reaping a few beds of a field.
     Farm,
+    /// Running for a bucket of water.
+    Draw,
+    /// Carrying it to the fire.
+    Douse,
     /// Nothing to do, so taking a stroll.
     Wander,
 }
@@ -58,6 +63,11 @@ pub struct Villager {
     pub(super) reaped: u32,
     /// Units of stock in the load being brought home.
     load: u32,
+    /// Whether they carry a full bucket.
+    pub bucket: bool,
+    /// The flames and the water a firefighter has in mind.
+    pub(super) target: IVec2,
+    pub(super) water: IVec2,
     /// Picks clothes and hair.
     pub look: u32,
     /// True while swinging a tool.
@@ -79,6 +89,9 @@ impl Villager {
             rows: VecDeque::new(),
             reaped: 0,
             load: 0,
+            bucket: false,
+            target: c,
+            water: c,
             look,
             working: false,
             route: VecDeque::new(),
@@ -106,6 +119,18 @@ impl Villager {
     /// Whether someone is out in the fields or bringing in what grew there.
     pub(super) fn is_farming(&self) -> bool {
         self.activity == Activity::Farm || self.carrying == Some(Material::Food)
+    }
+
+    pub(super) fn is_firefighter(&self) -> bool {
+        matches!(self.activity, Activity::Draw | Activity::Douse)
+    }
+
+    /// Stands ready for something new. Not for people who hold material or have promised work.
+    pub(super) fn drop_everything(&mut self) {
+        self.activity = Activity::Idle;
+        self.bucket = false;
+        self.route.clear();
+        self.timer = 0.0;
     }
 
     pub(super) fn carry_home(&mut self, material: Material, load: u32) {
@@ -171,8 +196,9 @@ fn foot(world: &World, c: IVec2) -> Vec3 {
 impl Settlement {
     pub(super) fn tick_villager(&mut self, i: usize) {
         let hunger = if self.is_hungry() { 0.75 } else { 1.0 };
-        let pace = self.calendar().pace() * hunger;
         let v = &mut self.villagers[i];
+        let hurry = if v.is_firefighter() { 1.5 } else { 1.0 };
+        let pace = Calendar::at(self.elapsed).pace() * hunger * hurry;
         v.previous = v.pos;
         v.working = false;
         if !v.walk(&self.world, pace) {
@@ -198,6 +224,8 @@ impl Settlement {
             }
             Activity::Build => self.build(i),
             Activity::Farm => self.tend(i),
+            Activity::Draw => self.draw_water(i),
+            Activity::Douse => self.douse(i),
             Activity::Wander => {
                 let v = &mut self.villagers[i];
                 v.timer -= STEP;
@@ -226,7 +254,10 @@ impl Settlement {
     }
 
     fn choose(&mut self, i: usize) {
-        // Fields cannot wait, so they come first.
+        if self.take_fire_work(i) {
+            return;
+        }
+        // Fields cannot wait, so they come next.
         if self.take_field_work(i) {
             return;
         }
@@ -276,7 +307,10 @@ impl Settlement {
                 };
                 let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
                 let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > spare);
-                supplied && self.is_clear(w) && crowd[w] < self.room_for_builders(w)
+                supplied
+                    && !self.fires.hot.contains(&w)
+                    && self.is_clear(w)
+                    && crowd[w] < self.room_for_builders(w)
             })
             .min_by_key(|&w| {
                 // Tilling is quick and crops need the time, so it goes ahead of building.
@@ -409,7 +443,13 @@ impl Settlement {
     }
 
     fn gather(&mut self, i: usize, id: usize) {
-        let d = &self.world.deposits[id];
+        let d = &mut self.world.deposits[id];
+        if d.loads == 0 {
+            // It burnt down first.
+            d.claimed = d.claimed.saturating_sub(1);
+            self.villagers[i].drop_everything();
+            return;
+        }
         let (cell, material) = (d.cell, d.material);
         let v = &mut self.villagers[i];
         v.face(cell);

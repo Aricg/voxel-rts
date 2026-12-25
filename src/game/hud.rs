@@ -14,13 +14,14 @@ const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
 const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
 
-const TOOLS: [(Tool, &str, KeyCode); 6] = [
+const TOOLS: [(Tool, &str, KeyCode); 7] = [
     (Tool::Path, "1  Path", KeyCode::Digit1),
     (Tool::Home, "2  Homes", KeyCode::Digit2),
     (Tool::Yard, "3  Yard", KeyCode::Digit3),
     (Tool::Farm, "4  Farm", KeyCode::Digit4),
     (Tool::Wall, "5  Walls", KeyCode::Digit5),
-    (Tool::Erase, "6  Erase", KeyCode::Digit6),
+    (Tool::Fire, "6  Fire", KeyCode::Digit6),
+    (Tool::Erase, "7  Erase", KeyCode::Digit7),
 ];
 
 #[derive(Component)]
@@ -84,7 +85,7 @@ fn setup(mut commands: Commands) {
         }))
         .with_child(label(
             "Drag  paint\nWASD  move\nQ / E or right-drag  turn\nScroll  zoom\n\
-             [ / ]  brush size\nSpace  pause\nF  speed\nG  growth on or off",
+             [ / ]  brush size\nSpace  pause\nF  speed\nG  growth on or off\nH  accidental fires on or off",
             13.0,
             QUIET,
         ));
@@ -176,6 +177,9 @@ fn shortcuts(
     if keys.just_pressed(KeyCode::KeyG) {
         town.0.growing = !town.0.growing;
     }
+    if keys.just_pressed(KeyCode::KeyH) {
+        town.0.fires.accidents = !town.0.fires.accidents;
+    }
 }
 
 fn highlight(
@@ -243,7 +247,18 @@ fn show_numbers(
     } else if t.fields.harvested > 0 {
         date += &format!(", {} food harvested", t.fields.harvested);
     }
-    let line = format!("{date}\n{speed}, {growth}, brush {}, {work}", brush.size());
+    let accidents = if t.fires.accidents {
+        ""
+    } else {
+        ", no accidental fires"
+    };
+    let mut line = format!(
+        "{date}\n{speed}, {growth}{accidents}, brush {}, {work}",
+        brush.size()
+    );
+    if let Some(report) = t.fire_report() {
+        line += &format!("\n{report}");
+    }
     if settings.0 != line {
         settings.0 = line;
     }

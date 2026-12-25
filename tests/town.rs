@@ -12,6 +12,7 @@ use voxel_rts::sim::{STEP, Settlement};
 fn town() -> Settlement {
     let mut t = Settlement::new(7);
     t.growing = false;
+    t.fires.accidents = false;
     t
 }
 
@@ -435,4 +436,102 @@ fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
     assert!(t.is_hungry());
     run(&mut t, 60.0);
     assert_eq!(t.villagers.len(), people);
+}
+
+/// Runs until every fire is out.
+fn burn_out(t: &mut Settlement) {
+    for _ in 0..300 {
+        run(t, 1.0);
+        if t.fires.is_empty() {
+            return;
+        }
+    }
+    panic!("{} flames still burning", t.fires.len());
+}
+
+#[test]
+fn villagers_save_most_of_a_burning_home_and_rebuild_the_rest() {
+    let play = |help: bool| {
+        let mut t = town();
+        drag(&mut t, Tool::Home, 11, ivec2(-20, 0), ivec2(-20, 0));
+        finish(&mut t);
+        let crew = if help {
+            Vec::new()
+        } else {
+            std::mem::take(&mut t.villagers)
+        };
+        drag(&mut t, Tool::Fire, 3, ivec2(-20, 0), ivec2(-20, 0));
+        burn_out(&mut t);
+        let burnt = t.fires.burnt;
+        assert!(burnt > 0);
+        t.villagers.extend(crew);
+        run(&mut t, 1.0);
+        assert!(t.work_left() > 0, "nobody planned any repairs");
+        finish(&mut t);
+        assert_matches_blueprint(&t);
+        burnt
+    };
+    let (helped, alone) = (play(true), play(false));
+    assert!(alone > 200, "only {alone} voxels burnt with nobody there");
+    assert!(
+        helped * 2 < alone,
+        "{helped} burnt with help, {alone} without"
+    );
+}
+
+#[test]
+fn a_town_wall_stops_a_fire_that_would_jump_the_gap() {
+    let lost_beyond = |wall: bool| {
+        let mut t = town();
+        t.stock.stone = 400;
+        if wall {
+            drag(&mut t, Tool::Wall, 3, ivec2(-20, -15), ivec2(-20, 15));
+            finish(&mut t);
+        }
+        t.villagers.clear();
+        // Loose straw on both sides, with three bare voxels in between.
+        let straw = |t: &mut Settlement, from: i32, to: i32| {
+            for i in 0..(to - from) * 21 {
+                let c = t.hearth + ivec2(from + i / 21, i % 21 - 10);
+                let p = ivec3(c.x, t.world.ground(c) + 1, c.y);
+                t.world.set(p, Voxel::Straw);
+            }
+        };
+        straw(&mut t, -24, -21);
+        straw(&mut t, -18, -12);
+        while t.wind().x < 0.9 {
+            run(&mut t, 1.0);
+        }
+        drag(&mut t, Tool::Fire, 3, ivec2(-23, -10), ivec2(-23, 10));
+        burn_out(&mut t);
+        let beyond = voxel_rts::sim::all_cells().filter(|c| c.x > t.hearth.x - 19);
+        let kept = beyond.filter(|c| {
+            let p = ivec3(c.x, t.world.ground(*c) + 1, c.y);
+            t.world.get(p) == Voxel::Straw
+        });
+        6 * 21 - kept.count()
+    };
+    assert!(lost_beyond(false) > 20);
+    assert_eq!(lost_beyond(true), 0);
+}
+
+#[test]
+fn a_burnt_tree_leaves_a_stump_and_grows_back() {
+    let mut t = town();
+    let far = |c: IVec2| (c - t.hearth).abs().max_element() > 70;
+    let wooden = |d: &voxel_rts::sim::world::Deposit| d.voxels[0].1 != Voxel::Boulder;
+    let deposits = t.world.deposits.iter();
+    let id = deposits
+        .enumerate()
+        .position(|(_, d)| wooden(d) && far(d.cell))
+        .expect("a tree in the woods");
+    let c = t.world.deposits[id].cell;
+    t.villagers.clear();
+    t.paint(Tool::Fire, c, 5);
+    burn_out(&mut t);
+    let foot = ivec3(c.x, t.world.ground(c) + 1, c.y);
+    assert_eq!(t.world.deposits[id].loads, 0);
+    assert_eq!(t.world.get(foot), Voxel::Char);
+    run(&mut t, 420.0);
+    assert_eq!(t.world.get(foot), Voxel::Trunk);
 }

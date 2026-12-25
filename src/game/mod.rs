@@ -2,6 +2,7 @@
 
 mod brush;
 mod camera;
+mod flames;
 mod hud;
 pub mod mesher;
 mod options;
@@ -76,6 +77,7 @@ pub fn run() -> AppExit {
             terrain::plugin,
             seasons::plugin,
             people::plugin,
+            flames::plugin,
             brush::plugin,
             hud::plugin,
             options::plugin,

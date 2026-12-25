@@ -87,6 +87,8 @@ pub struct Blueprint {
     pub sites: Vec<Site>,
     /// Ground cells inside yards where stock can be piled.
     pub pile_cells: Vec<IVec2>,
+    /// The water in the middle of each well.
+    pub wells: Vec<IVec2>,
     /// Where crops belong.
     pub beds: Vec<Bed>,
 }
@@ -270,6 +272,28 @@ impl Blueprint {
             self.put(at(h, floor + 1), Voxel::Fire, site, Phase::Details);
             for s in SIDES {
                 self.put(at(h + s, floor + 1), Voxel::Hearth, site, Phase::Details);
+            }
+        }
+        // A well by the hearth, for when something catches fire.
+        if let Some(h) = hearth {
+            let well = h + ivec2(0, -4);
+            let rim = SIDES.map(|s| well + s);
+            if cells.contains(&well) && rim.iter().all(|c| cells.contains(c)) {
+                self.pile_cells.retain(|c| *c != well && !rim.contains(c));
+                self.put(at(well, floor + 1), Voxel::Water, site, Phase::Details);
+                for c in rim {
+                    self.put(at(c, floor + 1), Voxel::Well, site, Phase::Walls);
+                }
+                for x in -1..=1 {
+                    let c = well + ivec2(x, 0);
+                    if x != 0 {
+                        for y in 2..=4 {
+                            self.put(at(c, floor + y), Voxel::Timber, site, Phase::Walls);
+                        }
+                    }
+                    self.put(at(c, floor + 5), Voxel::RoofBrown, site, Phase::Roof);
+                }
+                self.wells.push(well);
             }
         }
         self.sites.push(Site {

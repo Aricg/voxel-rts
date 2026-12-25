@@ -34,6 +34,7 @@ struct Loads {
     wood: Handle<StandardMaterial>,
     stone: Handle<StandardMaterial>,
     food: Handle<StandardMaterial>,
+    water: Handle<StandardMaterial>,
     shape: Handle<Mesh>,
     skin: Handle<StandardMaterial>,
 }
@@ -60,6 +61,7 @@ fn setup(
         wood: matte([176, 118, 62]),
         stone: matte([176, 176, 182]),
         food: matte([232, 196, 100]),
+        water: matte([74, 148, 206]),
         skin: matte([255, 255, 255]),
         shape: meshes.add(Cuboid::new(0.55, 0.55, 1.1)),
     });
@@ -163,12 +165,15 @@ fn show_loads(
     )>,
 ) {
     for (load, mut visibility, mut material) in &mut shown {
-        let carrying = town.0.villagers[load.0].carrying;
-        visibility.set_if_neq(match carrying {
-            Some(_) => Visibility::Inherited,
-            None => Visibility::Hidden,
+        let v = &town.0.villagers[load.0];
+        let carrying = v.carrying;
+        visibility.set_if_neq(if v.bucket || carrying.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
         });
         let wanted = match carrying {
+            _ if v.bucket => &loads.water,
             Some(Material::Stone) => &loads.stone,
             Some(Material::Food) => &loads.food,
             _ => &loads.wood,

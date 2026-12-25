@@ -5,6 +5,7 @@
 
 pub mod blueprint;
 pub mod farm;
+pub mod fire;
 mod growth;
 pub mod plan;
 mod rng;
@@ -22,6 +23,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
 use farm::Fields;
+use fire::Fires;
 use plan::{Cell, Plan, Tool};
 use rng::Rng;
 pub use rng::{fbm, hash};
@@ -92,6 +94,7 @@ pub struct Settlement {
     pub villagers: Vec<Villager>,
     pub stock: Stock,
     pub fields: Fields,
+    pub fires: Fires,
     /// Whether the settlement may add to the plan by itself.
     pub growing: bool,
     pub hearth: IVec2,
@@ -116,6 +119,7 @@ impl Settlement {
     pub fn new(seed: u64) -> Self {
         let world = World::generate(seed);
         let hearth = ivec2(SIZE.x / 2, SIZE.z / 2);
+        let fires = Fires::new(&world, seed);
         let mut s = Self {
             world,
             plan: Plan::default(),
@@ -127,6 +131,7 @@ impl Settlement {
                 food: 40,
             },
             fields: Fields::default(),
+            fires,
             growing: true,
             hearth,
             revision: 0,
@@ -165,6 +170,10 @@ impl Settlement {
 
     /// Paints with the brush. The rules catch up on the next step.
     pub fn paint(&mut self, tool: Tool, centre: IVec2, size: i32) {
+        if tool == Tool::Fire {
+            self.set_alight(centre, size);
+            return;
+        }
         if self
             .plan
             .paint(&self.world, tool, &plan::stamp(centre, size))
@@ -184,6 +193,7 @@ impl Settlement {
             self.tick_villager(i);
         }
         self.show_stock();
+        self.tick_fires();
         self.tick_fields();
         self.eat();
         self.regrow_trees();
@@ -291,6 +301,18 @@ impl Settlement {
             if !parts.contains_key(&at) && now != natural && !now.is_stack() && !is_growing(now) {
                 let site = site_at.get(&cell_of(at)).copied().unwrap_or(sites);
                 found.push((site, Phase::Clear, Edit { at, voxel: natural }));
+            }
+        }
+        // Burnt stumps in the wild are left for new trees to replace.
+        let world = &self.world;
+        let stumps = &mut self.fires.stumps;
+        stumps.retain(|p| world.get(*p) == Voxel::Char);
+        for &at in stumps.iter() {
+            if let Some(&site) = site_at.get(&cell_of(at))
+                && !parts.contains_key(&at)
+            {
+                let voxel = Voxel::Air;
+                found.push((site, Phase::Clear, Edit { at, voxel }));
             }
         }
         // Take down from the top, build up from the bottom, and keep neighbours together so a
