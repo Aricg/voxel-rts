@@ -38,7 +38,7 @@ use soldiers::Post;
 pub use villager::{Activity, Villager};
 use voxel::{Material, Voxel};
 pub use world::SIZE;
-use world::{CELLS, World, cell_index};
+use world::{CELLS, DEPOSIT_REACH, World, cell_at, cell_index};
 
 /// Length of one simulation step in seconds.
 pub const STEP: f32 = 1.0 / 30.0;
@@ -57,7 +57,7 @@ pub const PLAYER: TeamId = 0;
 pub const RIVAL: TeamId = 1;
 
 pub fn all_cells() -> impl Iterator<Item = IVec2> {
-    (0..CELLS as i32).map(|i| ivec2(i % SIZE.x, i / SIZE.x))
+    (0..CELLS).map(cell_at)
 }
 
 /// One voxel to place, or to remove when it is air.
@@ -174,7 +174,8 @@ pub struct Settlement {
 impl Settlement {
     /// One town in the middle of the map, with nobody to compete with.
     pub fn new(seed: u64) -> Self {
-        Self::found(seed, &[ivec2(SIZE.x / 2, SIZE.z / 2)], ivec2(184, 158))
+        let middle = ivec2(SIZE.x / 2, SIZE.z / 2);
+        Self::found(seed, &[middle], middle + ivec2(112, 60))
     }
 
     /// Two towns on either side of a lake, the second one led by the computer.
@@ -357,8 +358,15 @@ impl Settlement {
             self.work[i].middle = sum / site.cells.len().max(1) as i32;
         }
         let mut held_back: HashSet<IVec2> = HashSet::default();
+        // Most of a large map is wild, so look closely only at deposits with a site nearby.
+        let block = |c: IVec2| c / DEPOSIT_REACH;
+        let settled: HashSet<IVec2> = site_at.keys().map(|c| block(*c)).collect();
+        let is_near_site = |c: IVec2| {
+            let (lo, hi) = (block(c - DEPOSIT_REACH), block(c + DEPOSIT_REACH));
+            (lo.y..=hi.y).any(|y| (lo.x..=hi.x).any(|x| settled.contains(&ivec2(x, y))))
+        };
         for (id, d) in self.world.deposits.iter().enumerate() {
-            if d.loads == 0 {
+            if d.loads == 0 || !is_near_site(d.cell) {
                 continue;
             }
             let mut hit: Vec<usize> = Vec::new();

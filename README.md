@@ -36,6 +36,12 @@ The first build compiles the engine and takes several minutes. Later builds take
 | G | Turn the town's own growth on or off |
 | H | Turn accidental fires on or off |
 
+## The map
+
+The map is 512 by 512 voxels. The two towns start 256 voxels apart with the lake between them. The
+land is gentle for about 90 voxels around each town and slowly turns to hills further out. Zoom all
+the way out to see nearly the whole map at once.
+
 ## Soldiers
 
 The slider is greyed out until your people have finished their first stretch of wall. It starts at
@@ -75,7 +81,7 @@ It is peaceful for now.
 The white line on the ground is where the pull of the two towns balances, an idea and a curve taken
 from TacticalBlocksMk2. Every voxel of wood in a standing home, yard or town wall pulls with a weight
 of 1 and every voxel of stone with 2. The pull is strongest close by and fades with distance, first
-as `(1 - distance / 128)²` and further out along a tail that never quite reaches zero. Adding up
+as `(1 - distance / 256)²` and further out along a tail that never quite reaches zero. Adding up
 each town's pull gives every spot on the map to the stronger one.
 
 So the line moves about once a second as buildings go up, burn or come down. Plans, paths, fields,

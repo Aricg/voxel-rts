@@ -1,6 +1,6 @@
 //! Keeps chunk meshes in step with the voxel world, and lights the scene.
 
-use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -65,15 +65,20 @@ fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>
             shadow_maps_enabled: true,
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: 3,
-            first_cascade_far_bound: 90.0,
-            maximum_distance: 420.0,
-            ..default()
-        }
-        .build(),
+        shadow_cascades(1.0),
         Transform::from_xyz(-0.7, 1.0, 0.45).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+/// How far shadows reach. The camera stretches this when it pulls far back.
+pub fn shadow_cascades(stretch: f32) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 3,
+        first_cascade_far_bound: 90.0 * stretch,
+        maximum_distance: 420.0 * stretch,
+        ..default()
+    }
+    .build()
 }
 
 fn refresh_chunks(

@@ -6,7 +6,7 @@ use super::rng::{Rng, fbm, hash};
 use super::voxel::{Material, Voxel};
 
 /// World size in voxels. X and Z are the ground, Y is up.
-pub const SIZE: IVec3 = IVec3::new(256, 64, 256);
+pub const SIZE: IVec3 = IVec3::new(512, 64, 512);
 pub const CHUNK: i32 = 32;
 /// Y of the top layer of water.
 pub const WATER: i32 = 9;
@@ -18,6 +18,11 @@ pub fn in_map(c: IVec2) -> bool {
 /// Index of a ground cell. Cells use `x` for world X and `y` for world Z.
 pub fn cell_index(c: IVec2) -> usize {
     (c.y * SIZE.x + c.x) as usize
+}
+
+/// The ground cell with this index.
+pub fn cell_at(i: usize) -> IVec2 {
+    ivec2(i as i32 % SIZE.x, i as i32 / SIZE.x)
 }
 
 pub const CELLS: usize = (SIZE.x * SIZE.z) as usize;
@@ -65,12 +70,15 @@ pub struct World {
     dirty: Vec<bool>,
 }
 
+/// No tree or boulder reaches further than this from its middle, along X or Z.
+pub const DEPOSIT_REACH: i32 = 8;
+
 impl World {
     /// Makes gentle ground around each hearth, a lake, and hills further out.
     pub fn generate(seed: u64, hearths: &[IVec2], lake: IVec2) -> Self {
         let salt = seed as u32;
         // With several towns, the hills begin closer in.
-        let meadow = if hearths.len() > 1 { 46.0 } else { 62.0 };
+        let meadow = if hearths.len() > 1 { 92.0 } else { 124.0 };
         let mut ground = vec![0u8; CELLS];
         for z in 0..SIZE.z {
             for x in 0..SIZE.x {
@@ -78,11 +86,11 @@ impl World {
                 let from_town = to_nearest(hearths, ivec2(x, z));
                 let rolling = fbm(fx / 56.0, fz / 56.0, salt, 4);
                 // Land near a town is gentle, and hills rise towards the edge of the map.
-                let hills = ((from_town - meadow) / 70.0).clamp(0.0, 1.0);
+                let hills = ((from_town - meadow) / 140.0).clamp(0.0, 1.0);
                 let mut h = 12.5 + (rolling - 0.5) * (5.0 + 20.0 * hills) + 8.0 * hills * hills;
                 let shore = (ivec2(x, z) - lake).as_vec2().length()
-                    + (fbm(fx / 20.0, fz / 20.0, salt + 50, 2) - 0.5) * 22.0;
-                h -= (1.0 - (shore - 16.0) / 18.0).clamp(0.0, 1.0) * 11.0;
+                    + (fbm(fx / 40.0, fz / 40.0, salt + 50, 2) - 0.5) * 44.0;
+                h -= (1.0 - (shore - 32.0) / 36.0).clamp(0.0, 1.0) * 11.0;
                 ground[cell_index(ivec2(x, z))] = h.round().clamp(3.0, 40.0) as u8;
             }
         }
@@ -355,6 +363,10 @@ impl World {
                 kept.push((p, v));
             }
         }
+        debug_assert!(
+            kept.iter()
+                .all(|(p, _)| (p.xz() - cell).abs().max_element() <= DEPOSIT_REACH)
+        );
         kept.sort_by_key(|(p, _)| -p.y);
         self.deposits.push(Deposit {
             material,

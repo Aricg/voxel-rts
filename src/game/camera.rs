@@ -3,14 +3,20 @@
 use bevy::camera::RenderTarget;
 use bevy::input::gestures::PinchGesture;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::light::CascadeShadowConfig;
 use bevy::prelude::*;
 
 use super::Town;
 use super::options::{Canvas, Options};
+use super::terrain::shadow_cascades;
 use crate::sim::{PLAYER, SIZE};
 
 const NEAREST: f32 = 28.0;
-const FURTHEST: f32 = 330.0;
+const FURTHEST: f32 = 620.0;
+/// From this distance on, the camera climbs no steeper, and haze and shadows move out with it.
+const OVERVIEW: f32 = 330.0;
+/// Where the haze begins and where it hides everything, up to that distance.
+const HAZE: (f32, f32) = (300.0, 640.0);
 
 /// Where the player wants to look, and where the camera currently is on its way there.
 #[derive(Component, Clone, Copy)]
@@ -30,13 +36,25 @@ struct Pose {
 impl Pose {
     fn transform(&self) -> Transform {
         // Look from higher up as the camera pulls back.
-        let t = ((self.distance - NEAREST) / (FURTHEST - NEAREST))
+        let t = ((self.distance - NEAREST) / (OVERVIEW - NEAREST))
             .clamp(0.0, 1.0)
             .sqrt();
         let pitch = (32.0 + 24.0 * t).to_radians();
         let back = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z;
         Transform::from_translation(self.focus + back * self.distance)
             .looking_at(self.focus, Vec3::Y)
+    }
+
+    fn haze(&self) -> FogFalloff {
+        let further = (self.distance - OVERVIEW).max(0.0);
+        FogFalloff::Linear {
+            start: HAZE.0 + further,
+            end: HAZE.1 + further * 1.5,
+        }
+    }
+
+    fn shadows(&self) -> CascadeShadowConfig {
+        shadow_cascades((self.distance / OVERVIEW).max(1.0))
     }
 }
 
@@ -66,15 +84,12 @@ fn setup(
         Projection::Perspective(PerspectiveProjection {
             fov: 30f32.to_radians(),
             near: 1.0,
-            far: 1200.0,
+            far: 1600.0,
             ..default()
         }),
         DistanceFog {
             color: Color::srgb(0.70, 0.82, 0.90),
-            falloff: FogFalloff::Linear {
-                start: 300.0,
-                end: 640.0,
-            },
+            falloff: pose.haze(),
             ..default()
         },
         pose.transform(),
@@ -101,9 +116,10 @@ fn steer(
     scroll: Res<AccumulatedMouseScroll>,
     mut pinches: MessageReader<PinchGesture>,
     town: Res<Town>,
-    mut rig: Single<(&mut Rig, &mut Transform)>,
+    mut rig: Single<(&mut Rig, &mut Transform, &mut DistanceFog)>,
+    mut shadows: Single<&mut CascadeShadowConfig>,
 ) {
-    let (rig, transform) = &mut *rig;
+    let (rig, transform, fog) = &mut *rig;
     let dt = time.delta_secs();
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
         keys.any_pressed(plus) as i32 as f32 - keys.any_pressed(minus) as i32 as f32
@@ -147,6 +163,11 @@ fn steer(
     let goal = rig.goal;
     rig.now.focus = rig.now.focus.lerp(goal.focus, ease);
     rig.now.yaw += (goal.yaw - rig.now.yaw) * ease;
-    rig.now.distance += (goal.distance - rig.now.distance) * ease;
+    let before = rig.now.distance;
+    rig.now.distance += (goal.distance - before) * ease;
+    if before.max(rig.now.distance) > OVERVIEW {
+        fog.falloff = rig.now.haze();
+        **shadows = rig.now.shadows();
+    }
     **transform = rig.now.transform();
 }

@@ -143,7 +143,7 @@ fn a_path_dragged_across_a_home_makes_a_door_on_each_side() {
 fn a_path_over_water_becomes_a_bridge() {
     let mut t = town();
     let c = voxel_rts::sim::all_cells()
-        .find(|c| (*c - ivec2(184, 158)).abs().max_element() < 6 && t.world.is_water(*c))
+        .find(|c| (*c - ivec2(368, 316)).abs().max_element() < 6 && t.world.is_water(*c))
         .expect("the lake");
     t.paint(PLAYER, Tool::Home, c, 9);
     assert_eq!(t.plan.get(c), Cell::Empty, "no homes on water");

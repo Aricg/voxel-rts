@@ -18,6 +18,7 @@ const SPACING: i32 = 4;
 const BLOCK: i32 = SPACING * 2;
 const BLOCKS: i32 = SIZE.x / BLOCK;
 const POINTS: i32 = SIZE.x / SPACING + 1;
+const TABLE_WIDTH: i32 = POINTS * 2 - 1;
 const _: () = assert!(SIZE.x == SIZE.z && SIZE.x % BLOCK == 0);
 
 /// How far a building's pull would reach if the curve had no tail: half the map.
@@ -47,7 +48,7 @@ pub struct Front {
     weights: Vec<Vec<u32>>,
     /// The player's pull minus the rival's at each point. Empty while there is only one town.
     balance: Vec<f32>,
-    /// [`pull`] at every whole number of steps along X and Z.
+    /// [`pull`] at every whole number of steps along X, from `1 - POINTS` up, and along Z.
     table: Vec<f32>,
     /// Goes up whenever the line may have moved.
     pub revision: u64,
@@ -62,8 +63,8 @@ impl Front {
         self.weights = weights;
         self.revision += 1;
         if self.table.is_empty() {
-            let steps =
-                (0..POINTS * POINTS).map(|i| vec2((i % POINTS) as f32, (i / POINTS) as f32));
+            let steps = (0..TABLE_WIDTH * POINTS)
+                .map(|i| ivec2(i % TABLE_WIDTH + 1 - POINTS, i / TABLE_WIDTH).as_vec2());
             self.table = steps.map(|s| pull(s.length() * SPACING as f32)).collect();
         }
         let mut sources: Vec<(i32, i32, f32)> = Vec::new();
@@ -75,12 +76,15 @@ impl Front {
             }
         }
         self.balance.clear();
-        for z in 0..POINTS {
-            for x in 0..POINTS {
-                let felt = |(sx, sz, w): &(i32, i32, f32)| {
-                    w * self.table[((z - sz).abs() * POINTS + (x - sx).abs()) as usize]
-                };
-                self.balance.push(sources.iter().map(felt).sum());
+        self.balance.resize((POINTS * POINTS) as usize, 0.0);
+        // Whole rows at a time, which the compiler turns into vector instructions.
+        for (z, row) in (0..).zip(self.balance.as_chunks_mut::<{ POINTS as usize }>().0) {
+            for &(sx, sz, w) in &sources {
+                let first = (z - sz).abs() * TABLE_WIDTH + POINTS - 1 - sx;
+                let felt = &self.table[first as usize..][..POINTS as usize];
+                for (sum, felt) in row.iter_mut().zip(felt) {
+                    *sum += w * felt;
+                }
             }
         }
     }
@@ -116,7 +120,7 @@ impl Front {
     }
 
     /// Points along the line, a few voxels apart.
-    pub(super) fn line(&self) -> Vec<IVec2> {
+    pub fn line(&self) -> Vec<IVec2> {
         if self.balance.is_empty() {
             return Vec::new();
         }

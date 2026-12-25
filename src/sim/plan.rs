@@ -4,7 +4,7 @@ use bevy::math::{IVec2, ivec2};
 
 use super::TeamId;
 use super::front::Front;
-use super::world::{CELLS, World, cell_index, in_map};
+use super::world::{CELLS, World, cell_at, cell_index, in_map};
 
 /// Open ground that always stays between two teams. It is wider than the reach of any building
 /// rule, so neighbours never share a door, a fence or an eave.
@@ -109,7 +109,10 @@ impl Plan {
 
     /// Cells of one kind, in map order.
     pub fn cells_of(&self, kind: Cell) -> impl Iterator<Item = IVec2> + '_ {
-        super::all_cells().filter(move |c| self.cells[cell_index(*c)] == kind)
+        let cells = self.cells.iter().enumerate();
+        cells
+            .filter(move |(_, cell)| **cell == kind)
+            .map(|(i, _)| cell_at(i))
     }
 
     /// Paints for one team. Returns whether anything changed.

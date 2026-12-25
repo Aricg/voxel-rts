@@ -148,7 +148,7 @@ impl Fires {
 impl Settlement {
     /// The way the wind blows. It turns slowly.
     pub fn wind(&self) -> Vec2 {
-        Vec2::from_angle(self.elapsed / 70.0 + (SIZE.x / 2) as f32)
+        Vec2::from_angle(self.elapsed / 70.0 + 128.0)
     }
 
     /// How easily things catch at this time of year.

@@ -5,13 +5,16 @@ use bevy::prelude::*;
 
 use super::Town;
 use super::brush::sheet;
-use crate::sim::world::in_map;
+use crate::sim::plan::stamp;
+use crate::sim::world::{CELLS, cell_index, in_map};
 use crate::sim::{PLAYER, all_cells};
 
 const BLUE: Color = Color::srgb(0.18, 0.62, 0.95);
 const RED: Color = Color::srgb(1.0, 0.36, 0.28);
 /// Voxels over which the colour behind the line fades out.
 const FADE: f32 = 7.0;
+/// Width of the squares around points on the line that are searched for ground to colour.
+const BAND: i32 = 25;
 
 #[derive(Component)]
 struct Line;
@@ -48,7 +51,15 @@ fn draw(
         return;
     }
     *shown = front.revision;
-    let cells = all_cells().filter_map(|c| {
+    // Only a narrow band of a large map is anywhere near the line.
+    let mut near = vec![false; CELLS];
+    for p in front.line() {
+        for c in stamp(p, BAND) {
+            near[cell_index(c)] = true;
+        }
+    }
+    let near = all_cells().filter(|c| near[cell_index(*c)]);
+    let cells = near.filter_map(|c| {
         let far = front.distance(c);
         if far > FADE {
             return None;

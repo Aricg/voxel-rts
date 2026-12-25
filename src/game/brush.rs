@@ -94,7 +94,7 @@ fn pick(world: &World, ray: Ray3d) -> Option<IVec2> {
         let c = ivec2(p.x.floor() as i32, p.z.floor() as i32);
         (in_map(c) && p.y <= world.surface(c) as f32 + 1.0).then_some(c)
     };
-    for i in 1..1600 {
+    for i in 1..2400 {
         let t = i as f32 * 0.5;
         if under(t).is_some() {
             let (mut lo, mut hi) = (previous, t);
