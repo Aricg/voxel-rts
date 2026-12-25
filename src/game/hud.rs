@@ -39,13 +39,15 @@ struct ToolButton(Tool);
 #[derive(Component, Clone, Copy)]
 enum Supply {
     Villagers,
+    Working,
     Wood,
     Stone,
     Food,
 }
 
-const SUPPLIES: [(Supply, &str); 4] = [
+const SUPPLIES: [(Supply, &str); 5] = [
     (Supply::Villagers, "Villagers"),
+    (Supply::Working, "Working"),
     (Supply::Wood, "Wood"),
     (Supply::Stone, "Stone"),
     (Supply::Food, "Food"),
@@ -397,6 +399,17 @@ fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (usize, String, 
                 n => format!("room for {n} more"),
             };
             return (people, line, false);
+        }
+        Supply::Working => {
+            let idle = t.idle(PLAYER);
+            // Idle hands only matter while there is something left to build.
+            let stuck = idle > 0 && t.work_left_for(PLAYER) > 0;
+            let line = match idle {
+                0 => "nobody idle".into(),
+                n if stuck => format!("{n} idle with building left to do"),
+                n => format!("{n} idle"),
+            };
+            return (t.workers(PLAYER) - idle, line, stuck);
         }
         Supply::Wood => (stock.wood, need.wood, "to finish building"),
         Supply::Stone => (stock.stone, need.stone, "to finish building"),

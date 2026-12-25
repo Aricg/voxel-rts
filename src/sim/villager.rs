@@ -260,7 +260,9 @@ impl Settlement {
                 let v = &mut self.villagers[i];
                 v.timer -= STEP;
                 if v.timer <= 0.0 {
+                    // Look for work at once, so nobody seems busy between two strolls.
                     v.activity = Activity::Idle;
+                    self.choose(i);
                 }
             }
             Activity::Patrol => {

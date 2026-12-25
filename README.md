@@ -49,6 +49,8 @@ falls short.
 
 - **Villagers**: how many you have, and how many more your homes have room for. A home counts once
   most of it stands.
+- **Working**: how many of your workers have something to do, and how many are idle. Soldiers are
+  not counted. It turns orange when people are idle although there is still something to build.
 - **Wood and stone**: what is in the yards, and what it takes to finish everything still to be built.
   Town walls add 8 to each, because wall builders always leave that much for homes. Material that
   builders have already taken out is not counted.

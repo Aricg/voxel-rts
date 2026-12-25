@@ -45,6 +45,13 @@ impl Settlement {
         self.people(team).filter(|v| !v.soldier).count()
     }
 
+    /// Workers who found nothing to do and are out for a stroll.
+    pub fn idle(&self, team: TeamId) -> usize {
+        self.people(team)
+            .filter(|v| !v.soldier && v.activity == Activity::Wander)
+            .count()
+    }
+
     /// Turns workers into soldiers, or back, until their numbers match what was asked for.
     pub(super) fn muster(&mut self) {
         for team in 0..self.teams.len() {

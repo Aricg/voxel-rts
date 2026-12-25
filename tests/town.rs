@@ -457,6 +457,23 @@ fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
 }
 
 #[test]
+fn people_with_nothing_to_do_count_as_idle_until_there_is_work() {
+    let mut t = town();
+    // Full yards, so nobody goes out to gather.
+    t.teams[PLAYER].stock.wood = 400;
+    t.teams[PLAYER].stock.stone = 400;
+    run(&mut t, 5.0);
+    // Nobody seems busy for a moment between two strolls.
+    for _ in 0..300 {
+        t.tick();
+        assert_eq!(t.idle(PLAYER), t.workers(PLAYER));
+    }
+    drag(&mut t, Tool::Home, 9, ivec2(-14, 0), ivec2(-14, 0));
+    run(&mut t, 10.0);
+    assert!(t.idle(PLAYER) < t.workers(PLAYER));
+}
+
+#[test]
 fn the_wood_and_stone_a_town_needs_are_what_its_builders_use() {
     let mut t = town();
     // Nobody can gather, so the stores only go down.
