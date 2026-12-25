@@ -264,6 +264,14 @@ impl Settlement {
     pub(super) fn tick_villager(&mut self, i: usize) {
         let team = self.villagers[i].team;
         let hunger = if self.is_hungry(team) { 0.75 } else { 1.0 };
+        // The line may have moved since a soldier set off.
+        let v = &self.villagers[i];
+        let strays = v.soldier
+            && !self.is_bound_across(i)
+            && v.route
+                .front()
+                .is_some_and(|c| self.plan.front.is_off_limits(team, *c))
+            && !self.plan.front.is_off_limits(team, v.cell());
         let v = &mut self.villagers[i];
         let hurry = match v.activity {
             Activity::Draw | Activity::Douse => 1.5,
@@ -274,10 +282,7 @@ impl Settlement {
         let pace = Calendar::at(self.elapsed).pace() * hunger * hurry;
         v.previous = v.pos;
         v.working = false;
-        // The line may have moved since a soldier set off.
-        let front = &self.plan.front;
-        let over = |c: IVec2| front.side(c).is_some_and(|side| side != team);
-        if v.soldier && v.route.front().is_some_and(|c| over(*c)) && !over(v.cell()) {
+        if strays {
             v.drop_everything();
         }
         if !v.walk(&self.world, pace) {
@@ -329,13 +334,14 @@ impl Settlement {
     }
 
     /// Sets off towards a cell. Returns false if there is no need to walk, or no way there.
-    /// Soldiers never cross the front line, except to come back.
+    /// Soldiers never cross the front line, except to reach a wall of their own and to come back.
     pub(super) fn send(&mut self, i: usize, goal: IVec2, reach: i32) -> bool {
         let start = self.villagers[i].cell();
         let Villager { team, soldier, .. } = self.villagers[i];
+        let kept_in = soldier && !self.is_bound_across(i);
         let front = &self.plan.front;
-        let closed = |c: IVec2| soldier && front.side(c).is_some_and(|side| side != team);
-        let route = if closed(goal) {
+        let closed = |c: IVec2| kept_in && front.is_off_limits(team, c);
+        let route = if closed(goal) && !closed(start) {
             Vec::new()
         } else {
             self.router.find(&self.world, start, goal, reach, closed)

@@ -86,17 +86,22 @@ is what is slow.
 
 The slider is greyed out until your people have finished their first stretch of wall. It starts at
 0%, with everyone a worker. Moving it turns that share of your people into soldiers, and moving it
-back returns them to work. Someone who is building, farming or carrying a load finishes that first. The share also holds as the town grows. If every wall on your side of the front line is
-lost, soldiers go back to work until one stands again.
+back returns them to work. Someone who is building, farming or carrying a load finishes that first.
+The share also holds as the town grows. If every wall is lost, soldiers go back to work until one
+stands again.
 
-Soldiers stand on top of the walls nearest the front line and look towards it. When the line moves,
-they move to whichever walls are nearest then. Those who do not fit patrol along the foot of the same
-walls. Soldiers do not gather, build or farm, but still run for water when there is a fire.
+Soldiers first man every finished wall of yours across the front line, then the walls nearest the line
+on your own side. When the line moves, they move to whichever walls are nearest then. Those who do not
+fit patrol along the foot of the walls on your own side. Soldiers do not gather, build or farm, but
+still run for water when there is a fire.
 
 Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
-and never cross it themselves. The two nearest go after each intruder. A blow either kills or sends
-the victim running home, with even odds. Whoever runs drops their load and is let go. Someone else
-takes over the work of the dead, and newcomers replace them while there are homes and food.
+and never cross it themselves except to reach one of your own walls. On the way there the other town's
+soldiers may attack them. Up on the wall they are on your ground, so nobody may.
+
+The two nearest soldiers go after each intruder. A blow either kills or sends the victim running home,
+with even odds. Whoever runs drops their load and is let go. Someone else takes over the work of the
+dead, and newcomers replace them while there are homes and food.
 
 A soldier within ten voxels of something the other town has painted erases it, unless building has
 begun. Homes, storage, fields and stretches of wall go whole, streets bit by bit.
@@ -140,6 +145,10 @@ each town's pull gives every spot on the map to the stronger one.
 So the line moves about once a second as buildings go up, burn or come down. Plans, paths, fields,
 stores and people do not count. Ground you painted before the line passed over it stays yours, and
 your people still finish and repair what is there.
+
+A finished home, storage or town wall belongs to whoever built it, wherever the line is. It cuts a hole
+exactly as big as itself out of the other town's side, with a white outline around it. A damaged one
+keeps its hole wherever at least half of it still stands.
 
 ## The year
 

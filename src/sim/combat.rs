@@ -23,9 +23,16 @@ const CLEARS: i32 = 10;
 const HAVEN: i32 = 32;
 
 impl Settlement {
-    /// Whether a cell is on another town's side of the front line.
+    /// Whether a cell belongs to another town, by the front line or by a finished building there.
     pub(super) fn is_over_the_line(&self, team: TeamId, c: IVec2) -> bool {
         self.plan.front.side(c).is_some_and(|side| side != team)
+    }
+
+    /// Whether a cell is on another town's side of the front line, even if a team has a finished
+    /// building there.
+    pub(super) fn is_across(&self, team: TeamId, c: IVec2) -> bool {
+        let side = self.plan.front.pull_side(c);
+        side.is_some_and(|side| side != team)
     }
 
     /// Whether a team's people have nothing to fear from the other town's soldiers at a cell.
@@ -77,6 +84,7 @@ impl Settlement {
                     continue;
                 }
                 let (enemy, at) = (self.villagers[e].id, self.villagers[e].cell());
+                let across = self.is_across(team, at);
                 let sent = gangs.get(&(team, enemy)).copied().unwrap_or(0);
                 for _ in sent..GANG {
                     let ready = (0..self.villagers.len()).filter(|&i| {
@@ -85,6 +93,10 @@ impl Settlement {
                             && v.soldier
                             && matches!(v.activity, Activity::Idle | Activity::Patrol)
                             && !self.is_over_the_line(team, v.cell())
+                            // Those on a wall across the line defend only that, and nobody else
+                            // crosses the line to help them.
+                            && self.is_across(team, v.cell()) == across
+                            && (!across || (v.cell() - at).abs().max_element() <= CLEARS)
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
                     let Some(i) = ready.min_by_key(far) else {

@@ -17,6 +17,9 @@ const NEARBY: f32 = 12.0;
 const APART: i32 = 3;
 /// How much closer to the line a free post has to be before someone changes over to it.
 const WORTH_MOVING: f32 = 6.0;
+/// What a post on a wall across the front line counts as in place of a distance, so that soldiers on
+/// any other wall change over to it.
+const ACROSS: f32 = -WORTH_MOVING * 2.0;
 /// How far from a post to look for the ground below the wall.
 const FURTHEST_FOOT: i32 = 8;
 const SECONDS_BETWEEN_INSPECTIONS: f32 = 1.0;
@@ -29,6 +32,12 @@ pub struct Post {
     foot: IVec2,
     watch: IVec2,
     from_line: f32,
+}
+
+impl Post {
+    fn is_across(&self) -> bool {
+        self.from_line < 0.0
+    }
 }
 
 impl Settlement {
@@ -115,20 +124,35 @@ impl Settlement {
         }
     }
 
-    /// Spots on top of the finished walls nearest the front line, the nearest first. Only walls on
-    /// the team's own side count, because soldiers never cross the line. With no rival
-    /// there is no line, and every wall is as good as another.
+    /// Parts of the blueprint that somebody still has to work on.
+    pub(super) fn unfinished_sites(&self) -> HashSet<usize> {
+        let held = self.villagers.iter().flat_map(|v| &v.edits);
+        let held = held.filter_map(|e| Some(self.blueprint.parts.get(&e.at)?.site));
+        let work = self.work.iter().enumerate();
+        let open = work.filter(|(_, w)| !w.edits.is_empty()).map(|(i, _)| i);
+        open.chain(held).collect()
+    }
+
+    /// Whether a soldier is on the way to a wall of their own across the front line, or on it.
+    pub(super) fn is_bound_across(&self, i: usize) -> bool {
+        let v = &self.villagers[i];
+        let posts = &self.teams[v.team].posts;
+        v.activity == Activity::Patrol
+            && v.post.is_some()
+            && posts.iter().any(|p| Some(p.at) == v.post && p.is_across())
+    }
+
+    /// Spots on top of finished walls, the first to be filled first: every wall across the front
+    /// line, then those nearest to it on the team's own side. With no rival there is no line, and
+    /// every wall is as good as another.
     fn find_posts(&self, team: TeamId, line: &[IVec2]) -> Vec<Post> {
         let old: HashSet<IVec2> = self.teams[team].posts.iter().map(|p| p.at).collect();
-        let mut building: HashSet<usize> = HashSet::default();
-        for e in self.villagers.iter().flat_map(|v| &v.edits) {
-            building.extend(self.blueprint.parts.get(&e.at).map(|p| p.site));
-        }
+        let unfinished = self.unfinished_sites();
         let mut spots: Vec<(f32, bool, IVec2, IVec2)> = Vec::new();
         for &(site, p) in &self.blueprint.walkway {
             let c = cell_of(p);
             let standing = self.world.walk(c).floor as i32 == p.y && self.world.get(p).is_solid();
-            let finished = self.work[site].edits.is_empty() && !building.contains(&site);
+            let finished = !unfinished.contains(&site);
             // A new wall has to be finished first, but repairs do not send anyone away.
             if self.blueprint.sites[site].team != team
                 || !standing
@@ -137,12 +161,18 @@ impl Settlement {
             {
                 continue;
             }
+            if self.is_across(team, c) {
+                let outwards = c * 2 - self.teams[team].hearth;
+                spots.push((ACROSS, old.contains(&c), c, outwards));
+                continue;
+            }
             let nearest = line.iter().min_by_key(|q| (**q - c).length_squared());
             let far = nearest.map_or(0.0, |q| (*q - c).as_vec2().length());
             let watch = nearest.copied().unwrap_or(c * 2 - self.teams[team].hearth);
             spots.push((far, old.contains(&c), c, watch));
         }
-        let closest = spots.iter().map(|s| s.0).fold(f32::INFINITY, f32::min);
+        let closest = spots.iter().map(|s| s.0).filter(|far| *far >= 0.0);
+        let closest = closest.fold(f32::INFINITY, f32::min);
         spots.retain(|s| s.0 <= closest + NEARBY);
         // Posts that exist already go first, so nobody shuffles about each time the line twitches.
         spots.sort_by(|a, b| {
@@ -171,13 +201,14 @@ impl Settlement {
     /// Where to climb up to a post, on the town's side of the wall if possible.
     fn foot_of_wall(&self, team: TeamId, at: IVec2) -> Option<IVec2> {
         let hearth = self.teams[team].hearth;
+        let across = self.is_across(team, at);
         let from_hearth = |c: IVec2| (c - hearth).length_squared();
         stamp(at, FURTHEST_FOOT * 2 + 1)
             .into_iter()
             .filter(|c| {
                 !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
                     && self.world.walk(*c).kind != WalkKind::Obstacle
-                    && !self.is_over_the_line(team, *c)
+                    && (across || !self.plan.front.is_off_limits(team, *c))
             })
             .min_by_key(|c| {
                 let outside = from_hearth(*c) >= from_hearth(at);
@@ -185,7 +216,8 @@ impl Settlement {
             })
     }
 
-    /// Stands on the wall nearest the front line, or walks along its foot if it is full.
+    /// Stands on a wall across the front line or the one nearest to it. If those are full, walks
+    /// along the foot of the ones on the town's own side.
     pub(super) fn guard(&mut self, i: usize) {
         let v = &self.villagers[i];
         let (team, me, mine) = (v.team, v.cell(), v.post);
@@ -213,11 +245,18 @@ impl Settlement {
             }
             return;
         }
-        let n = self.teams[team].posts.len() as i32;
-        if n == 0 {
+        let posts = self.teams[team].posts.iter().copied();
+        let beats: Vec<Post> = posts.filter(|p| !p.is_across()).collect();
+        if beats.is_empty() {
+            // Nobody hangs about below a wall among the enemy.
+            let refuge = self.refuge(i);
+            self.villagers[i].stand_guard(refuge, pause);
+            if (refuge - me).abs().max_element() > FURTHEST_FOOT {
+                self.send(i, refuge, 2);
+            }
             return;
         }
-        let beat = self.teams[team].posts[self.rng.range(0, n - 1) as usize];
+        let beat = beats[self.rng.range(0, beats.len() as i32 - 1) as usize];
         self.villagers[i].stand_guard(beat.watch, pause);
         self.send(i, beat.foot, 1);
     }

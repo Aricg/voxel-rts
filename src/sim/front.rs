@@ -3,12 +3,15 @@
 //! The idea and the curve come from TacticalBlocksMk2, where soldiers do the pulling. Here only
 //! wood and stone that stands in homes, yards and town walls counts, so the line moves as towns
 //! build and burn, and never because somebody walked past.
+//!
+//! A finished building belongs to whoever built it, even across the line: it cuts a hole exactly as
+//! big as itself out of the other town's side.
 
 use bevy::math::{IVec2, IVec3, Vec2, Vec3Swizzles, ivec2, vec2};
 
-use super::blueprint::SiteKind;
+use super::blueprint::cell_of;
 use super::voxel::Material;
-use super::world::SIZE;
+use super::world::{CELLS, SIZE, cell_at, cell_index, in_map};
 use super::{PLAYER, STEP, Settlement, TeamId};
 
 /// Voxels between the points where the pull is worked out. In between it is interpolated.
@@ -50,6 +53,8 @@ pub struct Front {
     balance: Vec<f32>,
     /// [`pull`] at every whole number of steps along X, from `1 - POINTS` up, and along Z.
     table: Vec<f32>,
+    /// The team whose finished building covers each cell. Empty while there is only one town.
+    built: Vec<Option<u8>>,
     /// Goes up whenever the line may have moved.
     pub revision: u64,
     until_survey: f32,
@@ -98,13 +103,38 @@ impl Front {
         along(0) + (along(1) - along(0)) * part.y
     }
 
-    /// The team on whose side of the line a cell lies. `None` while there is only one town.
+    /// The team a cell belongs to: whoever has a finished building there, or else whoever pulls
+    /// harder. `None` while there is only one town.
     pub fn side(&self, c: IVec2) -> Option<TeamId> {
+        let built = in_map(c).then(|| self.built.get(cell_index(c)).copied());
+        let team = built.flatten().flatten().map(TeamId::from);
+        team.or_else(|| self.pull_side(c))
+    }
+
+    /// The team on whose side of the line a cell lies, whatever is built there. `None` while there
+    /// is only one town.
+    pub fn pull_side(&self, c: IVec2) -> Option<TeamId> {
         if self.balance.is_empty() {
             return None;
         }
         let ours = self.at(c.as_vec2() + 0.5) > 0.0;
         Some(if ours { PLAYER } else { super::RIVAL })
+    }
+
+    /// Whether soldiers of a team have no business at a cell, unless they are on the way to a wall.
+    pub(super) fn is_off_limits(&self, team: TeamId, c: IVec2) -> bool {
+        let theirs = |side: Option<TeamId>| side.is_some_and(|side| side != team);
+        theirs(self.pull_side(c)) || theirs(self.side(c))
+    }
+
+    /// Ground under finished buildings that stand on the other town's side of the line.
+    pub fn cutouts(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let built = self.built.iter().enumerate();
+        built.filter_map(|(i, team)| {
+            let c = cell_at(i);
+            let team = TeamId::from((*team)?);
+            (self.pull_side(c) != Some(team)).then_some(c)
+        })
     }
 
     /// Roughly how many voxels a cell is from the line, wherever the line is close.
@@ -151,6 +181,40 @@ impl Settlement {
         }
     }
 
+    /// Marks the ground under finished buildings. One that gets damaged keeps every cell where at
+    /// least half of it still stands, so repairs give nothing away.
+    fn mark_buildings(&mut self) {
+        // Voxels that stand, and voxels there should be, on each cell.
+        let mut state = vec![(0u16, 0u16); CELLS];
+        for (&at, part) in &self.blueprint.parts {
+            if !part.voxel.is_air() {
+                let (stands, wanted) = &mut state[cell_index(cell_of(at))];
+                *stands += u16::from(self.world.get(at) == part.voxel);
+                *wanted += 1;
+            }
+        }
+        let unfinished = self.unfinished_sites();
+        let mut built = vec![None; CELLS];
+        for (i, site) in self.blueprint.sites.iter().enumerate() {
+            if !site.kind.is_building() {
+                continue;
+            }
+            let team = Some(site.team as u8);
+            for &c in &site.cells {
+                let k = cell_index(c);
+                let (stands, wanted) = state[k];
+                let kept = self.plan.front.built.get(k) == Some(&team) && stands * 2 >= wanted;
+                if stands > 0 && (kept || !unfinished.contains(&i)) {
+                    built[k] = team;
+                }
+            }
+        }
+        if built != self.plan.front.built {
+            self.plan.front.built = built;
+            self.plan.front.revision += 1;
+        }
+    }
+
     /// Weighs what is standing in each town and draws the front line again.
     pub(super) fn survey(&mut self) {
         self.plan.front.until_survey = SECONDS_BETWEEN_SURVEYS;
@@ -165,16 +229,16 @@ impl Settlement {
         for (at, part) in &self.blueprint.parts {
             let at: IVec3 = *at;
             let site = &self.blueprint.sites[part.site];
-            let counts = matches!(site.kind, SiteKind::Home | SiteKind::Yard | SiteKind::Wall);
             let weight = match part.voxel.material() {
                 Some(Material::Wood) => WOOD,
                 Some(Material::Stone) => STONE,
                 _ => continue,
             };
-            if counts && self.world.get(at) == part.voxel {
+            if site.kind.is_building() && self.world.get(at) == part.voxel {
                 weights[site.team][block(at.xz())] += weight;
             }
         }
         self.plan.front.update(weights);
+        self.mark_buildings();
     }
 }

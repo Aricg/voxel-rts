@@ -1,4 +1,5 @@
-//! Draws the front line on the ground: white, with each town's colour fading out behind it.
+//! Draws the front line on the ground: white, with each town's colour fading out behind it. Finished
+//! buildings on the wrong side of it get an outline of their own.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -51,6 +52,13 @@ fn draw(
         return;
     }
     *shown = front.revision;
+    // Buildings hide the ground they stand on, so the outline goes around them.
+    let mut outline = vec![false; CELLS];
+    for c in front.cutouts() {
+        for q in stamp(c, 3) {
+            outline[cell_index(q)] |= front.side(q) != front.side(c);
+        }
+    }
     // Only a narrow band of a large map is anywhere near the line.
     let mut near = vec![false; CELLS];
     for p in front.line() {
@@ -58,15 +66,21 @@ fn draw(
             near[cell_index(c)] = true;
         }
     }
-    let near = all_cells().filter(|c| near[cell_index(*c)]);
+    let near = all_cells().filter(|c| near[cell_index(*c)] || outline[cell_index(*c)]);
     let cells = near.filter_map(|c| {
+        if outline[cell_index(c)] {
+            return Some((c, Color::WHITE, 0.85));
+        }
         let far = front.distance(c);
         if far > FADE {
             return None;
         }
-        let side = front.side(c);
+        let side = front.pull_side(c);
         let next = [c + IVec2::X, c + IVec2::Y];
-        if next.iter().any(|n| in_map(*n) && front.side(*n) != side) {
+        if next
+            .iter()
+            .any(|n| in_map(*n) && front.pull_side(*n) != side)
+        {
             return Some((c, Color::WHITE, 0.85));
         }
         let colour = if side == Some(PLAYER) { BLUE } else { RED };

@@ -63,6 +63,13 @@ pub enum SiteKind {
     Wall,
 }
 
+impl SiteKind {
+    /// Whether it pulls on the front line, and holds its own ground across it.
+    pub fn is_building(self) -> bool {
+        matches!(self, Self::Home | Self::Yard | Self::Wall)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     pub voxel: Voxel,

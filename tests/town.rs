@@ -1076,7 +1076,7 @@ fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
     // Left alone this long, the rival has soldiers and holds even the player's hearth.
     run(&mut t, 900.0);
     let hearth = t.teams[PLAYER].hearth;
-    assert_eq!(t.plan.front.side(hearth), Some(RIVAL));
+    assert_eq!(t.plan.front.pull_side(hearth), Some(RIVAL));
     assert!(t.people(RIVAL).any(|v| v.soldier));
     t.villagers.retain(|v| v.team != PLAYER);
     run(&mut t, 90.0);
@@ -1109,4 +1109,59 @@ fn a_raised_cap_fills_both_towns_until_it_is_lowered() {
     assert_eq!(t.population(PLAYER), residents);
     assert_eq!(t.population(RIVAL), t.residents(RIVAL));
     assert_eq!(t.teams[PLAYER].lost, 0);
+}
+
+#[test]
+fn soldiers_man_a_wall_across_the_front_line() {
+    let mut t = garrison();
+    let at = ivec2(front_line(&t) + 20, t.teams[PLAYER].hearth.y - 60);
+    for c in stroke(at - ivec2(0, 6), at + ivec2(0, 6)) {
+        t.paint(PLAYER, Tool::Wall, c, 3);
+    }
+    run(&mut t, 1.0);
+    assert_eq!(t.plan.front.side(at), Some(RIVAL), "a plan holds no ground");
+    for _ in 0..900 {
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+        run(&mut t, 1.0);
+    }
+    assert_eq!(t.work_left_for(PLAYER), 0);
+    run(&mut t, 90.0);
+
+    // The wall's own ground is the player's, and not a voxel more.
+    assert_eq!(t.plan.front.pull_side(at), Some(RIVAL));
+    let sites = t
+        .blueprint
+        .sites
+        .iter()
+        .filter(|s| s.kind == SiteKind::Wall && s.team == PLAYER);
+    let mut walls: Vec<IVec2> = sites.flat_map(|s| s.cells.clone()).collect();
+    walls.retain(|c| t.plan.front.pull_side(*c) == Some(RIVAL));
+    let mut held: Vec<IVec2> = t.plan.front.cutouts().collect();
+    walls.sort_by_key(|c| (c.y, c.x));
+    held.sort_by_key(|c| (c.y, c.x));
+    assert_eq!(held, walls);
+
+    let on_it = |t: &Settlement| {
+        let soldiers = t.people(PLAYER).filter(|v| v.soldier);
+        soldiers.filter(|v| walls.contains(&v.cell())).count()
+    };
+    assert!(on_it(&t) > 0, "nobody went");
+
+    // Soldiers up there erase what is painted beside the wall.
+    let plan = at + ivec2(9, 0);
+    assert!(t.paint(RIVAL, Tool::Path, plan, 1));
+    run(&mut t, 2.0);
+    assert_eq!(t.plan.get(plan), Cell::Empty);
+
+    // They come back once it is gone.
+    for c in stroke(at - ivec2(0, 9), at + ivec2(0, 9)) {
+        t.paint(PLAYER, Tool::Erase, c, 9);
+    }
+    run(&mut t, 120.0);
+    let front = &t.plan.front;
+    assert_eq!(front.cutouts().count(), 0);
+    let back = |v: &voxel_rts::sim::Villager| front.side(v.cell()) == Some(PLAYER);
+    assert!(t.people(PLAYER).filter(|v| v.soldier).all(back));
 }

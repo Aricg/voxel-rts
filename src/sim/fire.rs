@@ -541,7 +541,7 @@ impl Settlement {
         let mut cells: Vec<IVec2> = flames.map(|(k, _)| cell_of(place(*k))).collect();
         // Soldiers leave fires past the front line to others.
         let soldier = self.villagers[i].soldier;
-        cells.retain(|c| !soldier || !self.is_over_the_line(team, *c));
+        cells.retain(|c| !soldier || !self.plan.front.is_off_limits(team, *c));
         cells.sort_by_key(|c| (c.y, c.x));
         cells.dedup();
         cells.into_iter().min_by_key(|c| {
@@ -587,7 +587,7 @@ impl Settlement {
         };
         let source = wells
             .chain(self.fires.shore.iter().copied())
-            .filter(|c| !soldier || !self.is_over_the_line(team, *c))
+            .filter(|c| !soldier || !self.plan.front.is_off_limits(team, *c))
             .min_by_key(there_and_back)
             .unwrap_or(self.teams[team].hearth);
         let v = &mut self.villagers[i];
