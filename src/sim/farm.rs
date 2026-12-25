@@ -278,9 +278,8 @@ impl Settlement {
     }
 
     /// People in one town who depend on its stores.
-    /// Guests bring their own food.
     pub fn mouths(&self, team: TeamId) -> usize {
-        self.residents(team).saturating_sub(FORAGERS)
+        self.population(team).saturating_sub(FORAGERS)
     }
 
     /// Food a town must have stored before anyone new joins it: over a season's worth for everyone

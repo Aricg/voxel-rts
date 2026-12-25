@@ -18,7 +18,7 @@ Usage: voxel-rts [options]
   --fire <seconds>      Then set light to a home and let it burn this long
   --soldiers <percent>  Share of your people who serve once there is a wall (default 0)
   --aggression <voxels> How far past the front line soldiers attack (default 20)
-  --people <number>     Fill each town up to this many people at once
+  --people <number>     Most people per town (default 80)
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
   --shot <file.png>     Save a picture and quit

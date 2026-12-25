@@ -6,7 +6,7 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
-use voxel_rts::sim::{Activity, MAX_VILLAGERS, PLAYER, RIVAL, SIZE, STEP, Settlement};
+use voxel_rts::sim::{Activity, PLAYER, RIVAL, SIZE, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -1089,26 +1089,24 @@ fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
 }
 
 #[test]
-fn a_raised_cap_fills_both_towns_until_it_is_lowered() {
-    let mut t = Settlement::with_rival(7);
-    t.teams[PLAYER].growing = false;
-    let residents = t.residents(PLAYER);
+fn the_cap_only_limits_who_may_join() {
+    let mut t = town();
+    let people = t.population(PLAYER);
+    // Without homes nobody comes, however high the cap is.
     t.villager_cap = 400;
-    run(&mut t, 10.0);
-    assert_eq!(t.population(PLAYER), 400);
-    assert_eq!(t.population(RIVAL), 400);
-    // Guests neither eat nor scare off newcomers.
-    assert_eq!(t.mouths(PLAYER), 0);
+    run(&mut t, 30.0);
+    assert_eq!(t.population(PLAYER), people);
 
-    t.villager_cap = 200;
-    run(&mut t, 1.0);
-    assert_eq!(t.population(PLAYER), 200);
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
+    finish(&mut t);
+    run(&mut t, 30.0);
+    let more = t.population(PLAYER);
+    assert!(people < more && more <= t.beds(PLAYER));
 
-    t.villager_cap = MAX_VILLAGERS;
-    run(&mut t, 1.0);
-    assert_eq!(t.population(PLAYER), residents);
-    assert_eq!(t.population(RIVAL), t.residents(RIVAL));
-    assert_eq!(t.teams[PLAYER].lost, 0);
+    // Nobody has to leave when it is lowered, but nobody new joins.
+    t.villager_cap = people;
+    run(&mut t, 30.0);
+    assert_eq!(t.population(PLAYER), more);
 }
 
 #[test]

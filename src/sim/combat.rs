@@ -238,19 +238,6 @@ impl Settlement {
         }
     }
 
-    /// Takes someone off the map without counting them as killed.
-    pub(super) fn send_away(&mut self, id: u32) {
-        let Some(i) = self.index_of(id) else { return };
-        self.abandon_work(i);
-        self.villagers.remove(i);
-        self.departed.insert(id);
-    }
-
-    /// Whether someone went away alive.
-    pub fn has_departed(&self, id: u32) -> bool {
-        self.departed.contains(&id)
-    }
-
     /// Gives up every claim someone has, so that others can take over, and drops what they carry.
     fn abandon_work(&mut self, i: usize) {
         let activity = self.villagers[i].activity;

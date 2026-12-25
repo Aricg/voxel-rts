@@ -15,7 +15,6 @@ cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
-cargo run --release -- --demo --skip 600 --people 1000 --bench 8 --no-vsync  # with 1000 people per town
 cargo test                      # building rules and villagers, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 ```
@@ -74,10 +73,9 @@ When wood or stone runs low, people fetch it before they clear trees and boulder
 
 ## How many people the game can take
 
-A town normally holds up to 80 people. Raising the **Max people** slider fills both towns up to the
-number you pick within seconds. The extra people work and fight like the rest, but need neither a home
-nor food. They leave again when you move the slider back. Homes may also be built for as many people
-as the slider allows.
+A town holds up to 80 people. The **Max people** slider raises that limit for both towns, up to 2,000.
+It only sets the limit: people still arrive one at a time, and only with free homes and enough food.
+Nobody leaves when you lower it, but nobody new joins until there is room again.
 
 While it is raised, a line below shows the frame rate, the slowest frame of the last half second, and
 how much of the time goes to the simulation. If the frame rate drops while that share is low, drawing

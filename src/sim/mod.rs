@@ -178,8 +178,8 @@ pub struct Settlement {
     /// Goes up whenever the plan or the outstanding work is worked out again.
     pub revision: u64,
     pub elapsed: f32,
-    /// The most people each town can have. Above [`MAX_VILLAGERS`], guests fill every town up to it
-    /// at once, to try out how large a crowd the game can take.
+    /// The most people each town can have. When it drops below the number living there, nobody has to
+    /// leave, but nobody new joins either.
     pub villager_cap: usize,
     /// How many voxels past the front line soldiers of every town attack whatever they find. They
     /// shoot across it, and still do not cross it themselves.
@@ -200,8 +200,6 @@ pub struct Settlement {
     arrows: Vec<Arrow>,
     /// Where burning arrows have hit buildings, and when.
     torched: HashMap<IVec2, f32>,
-    /// Who went away because the cap was lowered.
-    departed: HashSet<u32>,
     router: Router,
     rng: Rng,
 }
@@ -248,7 +246,6 @@ impl Settlement {
             dying: Vec::new(),
             arrows: Vec::new(),
             torched: HashMap::default(),
-            departed: HashSet::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };
@@ -323,7 +320,6 @@ impl Settlement {
         self.regrow_trees();
         self.tick_front();
         self.tick_growth();
-        self.tick_guests();
         self.tick_rivals();
     }
 
@@ -391,11 +387,6 @@ impl Settlement {
 
     pub fn population(&self, team: TeamId) -> usize {
         self.people(team).count()
-    }
-
-    /// People who live in a town for good, which leaves out the guests of a raised cap.
-    pub fn residents(&self, team: TeamId) -> usize {
-        self.people(team).filter(|v| !v.guest).count()
     }
 
     /// Where a team can pile up its stock.
