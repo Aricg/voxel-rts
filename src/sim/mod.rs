@@ -32,7 +32,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use arrows::Arrow;
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
-use climb::Rings;
+use climb::{Areas, Rings};
 use farm::Fields;
 use fire::Fires;
 use plan::{Cell, Plan, Tool};
@@ -209,6 +209,10 @@ pub struct Settlement {
     /// Where burning arrows have hit buildings, and when.
     torched: HashMap<IVec2, f32>,
     rings: Rings,
+    /// One for each team, or none without walls.
+    areas: Vec<Areas>,
+    /// Until when a soldier leaves an enemy alone whom they found no way to, by the ids of both.
+    out_of_reach: HashMap<(u32, u32), f32>,
     router: Router,
     rng: Rng,
 }
@@ -257,6 +261,8 @@ impl Settlement {
             arrows: Vec::new(),
             torched: HashMap::default(),
             rings: Rings::default(),
+            areas: Vec::new(),
+            out_of_reach: HashMap::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };

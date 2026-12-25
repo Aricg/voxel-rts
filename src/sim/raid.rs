@@ -208,6 +208,7 @@ impl Settlement {
                 && in_map(*c)
                 && self.world.walk(*c).kind != WalkKind::Obstacle
                 && !self.plan.front.is_off_limits(team, *c)
+                && self.can_reach(i, *c, 0)
         });
         let spot = spots.min_by_key(|c| ((*c - me).length_squared(), c.y, c.x));
         spot.is_some_and(|c| self.send(i, c, 0))

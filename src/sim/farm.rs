@@ -210,7 +210,11 @@ impl Settlement {
         let ready: Vec<IVec2> = self
             .fields
             .crops()
-            .filter(|c| self.plan.owner(c.bed.cell) == Some(team) && self.needs_work(c))
+            .filter(|c| {
+                self.plan.owner(c.bed.cell) == Some(team)
+                    && self.needs_work(c)
+                    && self.can_reach(i, c.bed.cell, 1)
+            })
             .map(|c| c.bed.cell)
             .collect();
         let Some(&first) = ready.iter().min_by_key(|c| (**c - me).length_squared()) else {
@@ -246,6 +250,9 @@ impl Settlement {
             return;
         };
         if (c - self.villagers[i].cell()).abs().max_element() > 1 && self.send(i, c, 1) {
+            return;
+        }
+        if self.villagers[i].activity != Activity::Farm {
             return;
         }
         let today = self.calendar();

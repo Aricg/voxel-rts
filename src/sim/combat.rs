@@ -14,6 +14,13 @@ const SECONDS_BETWEEN_LOOKS: f32 = 0.5;
 const GANG: usize = 2;
 /// How far a spear reaches, in cells.
 const SPEAR: i32 = 2;
+/// Nobody can strike someone this much further up or down.
+/// Towers are this much higher than the wall beside them, and do not get in the way.
+const LEVEL: f32 = 4.5;
+/// Nobody runs further than this, in cells, to get up on a wall. From its front it is a long way round.
+const LONGEST_WAY_UP: usize = 30;
+/// How many seconds soldiers leave someone alone whom they found no way to.
+const GIVES_UP_FOR: f32 = 10.0;
 const SECONDS_PER_BLOW: f32 = 0.8;
 /// The chance that a blow kills. Whoever survives one runs home.
 const DEADLY: f32 = 0.5;
@@ -82,10 +89,24 @@ impl Settlement {
                     || self.is_hunted(team, c)
                     || self.is_near_rally(team, c))
         };
+        // Walls are stormed only from behind: on the soldiers' own side of the line, or by those who
+        // line up there.
+        let storms = || {
+            let c = v.cell();
+            !self.is_haven(v.team, c) && (!self.is_across(team, c) || self.is_near_rally(team, c))
+        };
         v.team != team
             && v.activity != Activity::Flee
-            && (self.threatens(team, enemy) || intrudes())
-            && !self.is_on_wall(v)
+            && if self.is_on_wall(v) {
+                storms()
+            } else {
+                self.threatens(team, enemy) || intrudes()
+            }
+    }
+
+    /// Whether two people stand at about the same height, so that a spear can hit.
+    fn is_level(&self, a: usize, b: usize) -> bool {
+        (self.villagers[a].pos.y - self.villagers[b].pos.y).abs() < LEVEL
     }
 
     /// Whether someone is after a soldier of this team, who may then fight back anywhere.
@@ -99,6 +120,8 @@ impl Settlement {
 
     /// Sends the nearest soldiers after each intruder, and calls off those whose enemy got away.
     fn call_to_arms(&mut self) {
+        let now = self.elapsed;
+        self.out_of_reach.retain(|_, until| *until > now);
         let mut gangs: HashMap<(TeamId, u32), usize> = HashMap::default();
         for i in 0..self.villagers.len() {
             let Activity::Attack { enemy } = self.villagers[i].activity else {
@@ -134,27 +157,33 @@ impl Settlement {
                 let (enemy, at) = (self.villagers[e].id, self.villagers[e].cell());
                 let across = self.is_across(team, at);
                 let threat = self.threatens(team, e);
-                let from_afar = self.is_sniped(team, at);
+                let up = self.is_on_wall(&self.villagers[e]);
+                let from_afar = !up && self.is_sniped(team, at);
+                let stormed = self.has_stormed(team, e);
                 let sent = gangs.get(&(team, enemy)).copied().unwrap_or(0);
                 for _ in sent..GANG {
                     let ready = free.iter().copied().filter(|&i| {
                         let v = &self.villagers[i];
                         // Those across the line defend only themselves and the wall they are on,
                         // and nobody else crosses the line to help them.
-                        let guards = (threat || !self.is_over_the_line(team, v.cell()))
+                        let guards = (threat || !self.plan.front.is_closed(team, v.cell(), true))
                             && self.is_across(team, v.cell()) == across
-                            && (!across || (v.cell() - at).abs().max_element() <= MEETS);
+                            // A wall full of archers is no place to run to from far away.
+                            && (!(across || up) || (v.cell() - at).abs().max_element() <= MEETS);
                         let meets = match v.rally {
                             Some(_) => self.lunges_at(v, at, threat),
                             None => guards,
-                        };
+                        } && self.can_reach(i, at, 1)
+                            && !self.out_of_reach.contains_key(&(v.id, enemy));
                         let snipes = from_afar
                             && v.rally.is_none()
                             && !matches!(v.activity, Activity::Raid { .. })
                             && !self.plan.front.is_off_limits(team, v.cell());
-                        // Whoever can shoot them stays up on the wall.
+                        // Whoever can shoot them stays up on the wall, until they are up there too.
                         (meets || snipes)
-                            && !(self.can_shoot(team, v.cell(), at) && self.is_on_wall(v))
+                            && !(!stormed
+                                && self.can_shoot(team, v.cell(), at)
+                                && self.is_on_wall(v))
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
                     let Some(i) = ready.min_by_key(far) else {
@@ -193,15 +222,24 @@ impl Settlement {
         } else {
             SPEAR
         };
-        if !lines_up && (at - me).abs().max_element() > near && self.is_sniped(team, at) {
+        let up = self.is_on_wall(&self.villagers[e]);
+        if !lines_up && !up && (at - me).abs().max_element() > near && self.is_sniped(team, at) {
             self.snipe(i, e);
             return;
         }
-        if (at - self.villagers[i].cell()).abs().max_element() > SPEAR {
-            if self.send(i, at, 1) {
+        let level = self.is_level(i, e);
+        if (at - me).abs().max_element() > SPEAR || !level {
+            // Those on a wall can only be reached from on top of it.
+            if self.send(i, at, if up || !level { 0 } else { 1 })
+                && !(up && self.villagers[i].steps_left() > LONGEST_WAY_UP)
+            {
                 // They will have moved by then, so look again half way.
                 self.villagers[i].shorten_route();
             } else {
+                if (at - me).abs().max_element() > SPEAR {
+                    self.out_of_reach
+                        .insert((self.villagers[i].id, enemy), self.elapsed + GIVES_UP_FOR);
+                }
                 self.villagers[i].drop_everything();
             }
             return;
@@ -234,7 +272,7 @@ impl Settlement {
     pub(super) fn refuge(&self, i: usize) -> IVec2 {
         let (team, from) = (self.villagers[i].team, self.villagers[i].cell());
         self.pile_cells(team)
-            .filter(|c| self.is_safe(team, *c))
+            .filter(|c| self.is_safe(team, *c) && self.can_reach(i, *c, 2))
             .min_by_key(|c| (*c - from).length_squared())
             .unwrap_or(self.teams[team].hearth)
     }
@@ -252,7 +290,7 @@ impl Settlement {
     }
 
     /// Gives up every claim someone has, so that others can take over, and drops what they carry.
-    fn abandon_work(&mut self, i: usize) {
+    pub(super) fn abandon_work(&mut self, i: usize) {
         let activity = self.villagers[i].activity;
         if let Activity::Gather { deposit } = activity {
             let d = &mut self.world.deposits[deposit];

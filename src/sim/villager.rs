@@ -170,6 +170,10 @@ impl Villager {
         self.timer = 0.0;
     }
 
+    pub(super) fn steps_left(&self) -> usize {
+        self.route.len()
+    }
+
     /// Lets go of a load, without bringing it anywhere.
     pub(super) fn drop_load(&mut self) {
         self.carrying = None;
@@ -273,12 +277,15 @@ impl Settlement {
         let hunger = if self.is_hungry(team) { 0.75 } else { 1.0 };
         // The line may have moved since a soldier set off.
         let v = &self.villagers[i];
+        let (me, next) = (v.cell(), v.route.front().copied());
         let strays = v.soldier
             && !self.is_bound_across(i)
-            && v.route
-                .front()
-                .is_some_and(|c| self.plan.front.is_off_limits(team, *c))
-            && !self.plan.front.is_off_limits(team, v.cell());
+            && next.is_some_and(|c| self.is_closed_to(i, c))
+            && !self.is_closed_to(i, me);
+        // A gate may have been finished in the meantime.
+        if next.is_some_and(|c| c != me && self.world.is_shut(team, me, c)) {
+            self.give_up(i);
+        }
         let v = &mut self.villagers[i];
         let hurry = match v.activity {
             Activity::Draw | Activity::Douse => 1.5,
@@ -341,28 +348,57 @@ impl Settlement {
         }
     }
 
-    /// Sets off towards a cell. Returns false if there is no need to walk, or no way there.
+    /// Whether a soldier has to keep off a cell, unless on the way to a wall across the line.
+    fn is_closed_to(&self, i: usize, c: IVec2) -> bool {
+        let v = &self.villagers[i];
+        let attacks = matches!(v.activity, Activity::Attack { .. });
+        self.plan.front.is_closed(v.team, c, attacks)
+    }
+
+    /// Drops whatever someone is doing, for others to take over.
+    fn give_up(&mut self, i: usize) {
+        self.abandon_work(i);
+        self.villagers[i].drop_everything();
+    }
+
+    /// Sets off towards a cell. Returns false if there is no need to walk, or no way there. Whoever
+    /// is shut out of the place where they work gives up that work.
     /// Soldiers never cross the front line, except to line up or to reach a wall of their own, and to
     /// come back.
     pub(super) fn send(&mut self, i: usize, goal: IVec2, reach: i32) -> bool {
         let start = self.villagers[i].cell();
+        if !self.can_reach(i, goal, reach) {
+            use Activity::*;
+            self.villagers[i].route.clear();
+            if matches!(
+                self.villagers[i].activity,
+                Gather { .. } | Deliver | Fetch { .. } | Build | Farm | Draw | Douse
+            ) {
+                self.give_up(i);
+            }
+            return false;
+        }
         let Villager { team, soldier, .. } = self.villagers[i];
+        let attacks = matches!(self.villagers[i].activity, Activity::Attack { .. });
         let kept_in = soldier && !self.is_bound_across(i);
         let front = &self.plan.front;
-        let closed = |c: IVec2| kept_in && front.is_off_limits(team, c);
+        let closed = |c: IVec2| kept_in && front.is_closed(team, c, attacks);
         let route = if closed(goal) && !closed(start) {
             Vec::new()
         } else {
-            self.router.find(&self.world, start, goal, reach, closed)
+            self.router
+                .find(&self.world, team, start, goal, reach, closed)
         };
         self.villagers[i].route = route.into();
         !self.villagers[i].route.is_empty()
     }
 
-    /// The nearest yard of a villager's own team, or the hearth if every yard was erased.
+    /// The nearest yard of a villager's own team that they can get to, or the hearth if there is
+    /// none.
     pub(super) fn nearest_yard(&self, i: usize) -> IVec2 {
         let (team, from) = (self.villagers[i].team, self.villagers[i].cell());
         self.pile_cells(team)
+            .filter(|c| self.can_reach(i, *c, 2))
             .min_by_key(|c| (*c - from).length_squared())
             .unwrap_or(self.teams[team].hearth)
     }
@@ -377,6 +413,11 @@ impl Settlement {
         }
         if self.villagers[i].soldier {
             self.guard(i);
+            return;
+        }
+        // Whoever is shut out of their own town can do nothing for it.
+        if !self.can_reach(i, self.nearest_yard(i), 2) {
+            self.stroll(i);
             return;
         }
         // Fields cannot wait, so they come next.
@@ -396,6 +437,11 @@ impl Settlement {
         if self.take_job(i) {
             return;
         }
+        self.stroll(i);
+    }
+
+    fn stroll(&mut self, i: usize) {
+        let team = self.villagers[i].team;
         let near = self.villagers[i].cell();
         let mut goal = near + ivec2(self.rng.range(-14, 14), self.rng.range(-14, 14));
         // Nobody strolls among the enemy.
@@ -438,6 +484,7 @@ impl Settlement {
                 supplied
                     && !self.fires.hot.contains(&w)
                     && self.is_clear(w)
+                    && self.can_reach(i, cell_of(e.at), REACH - 1)
                     && crowd[w] < self.room_for_builders(w)
             })
             .min_by_key(|&w| {
@@ -562,6 +609,9 @@ impl Settlement {
         if (goal - me).abs().max_element() > REACH && self.send(i, goal, REACH - 1) {
             return;
         }
+        if self.villagers[i].activity != Activity::Build {
+            return;
+        }
         // Swapping a voxel for another means taking the old one out first.
         let now = self.world.get(e.at);
         let swap =
@@ -609,7 +659,7 @@ impl Settlement {
             .collect();
         let free = |id: &usize| {
             let d = &self.world.deposits[*id];
-            d.loads > d.claimed
+            d.loads > d.claimed && self.can_reach(i, d.cell, 2)
         };
         let distance = |id: &usize| (self.world.deposits[*id].cell - me).length_squared();
         let nearest = |m: Material| {

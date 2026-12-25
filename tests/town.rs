@@ -1495,3 +1495,168 @@ fn soldiers_line_up_on_red_paint_and_go_back_when_it_is_erased() {
     let home = |v: &voxel_rts::sim::Villager| t.plan.front.side(v.cell()) == Some(PLAYER);
     assert!(t.people(PLAYER).filter(|v| v.soldier).all(home));
 }
+
+/// Plays on, and checks that nobody passes a gate or climbs a front of the other town.
+fn watch_gates(t: &mut Settlement, seconds: f32) {
+    for _ in 0..(seconds / STEP) as u32 {
+        t.tick();
+        for v in &t.villagers {
+            let (from, to) = (cell_of(v.previous), v.cell());
+            let near = (from - to).abs().max_element() == 1;
+            assert!(!near || !t.world.is_shut(v.team, from, to), "{from} {to}");
+        }
+    }
+}
+
+#[test]
+fn gates_open_only_for_their_own_town() {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.teams[RIVAL].growing = false;
+    t.fires.accidents = false;
+    let corners = [
+        ivec2(-24, -24),
+        ivec2(24, -24),
+        ivec2(24, 24),
+        ivec2(-24, 24),
+    ];
+    for i in 0..4 {
+        drag(&mut t, Tool::Wall, 3, corners[i], corners[(i + 1) % 4]);
+    }
+    for _ in 0..900 {
+        run(&mut t, 1.0);
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+    }
+    run(&mut t, 2.0);
+    let hearth = t.teams[PLAYER].hearth;
+    let inside = |c: IVec2| (c - hearth).abs().max_element() < 20;
+    let guest = t.people(RIVAL).next().unwrap().id;
+    let put = |t: &mut Settlement, c: IVec2| {
+        // Whoever stands and works has no way left to go.
+        while !t.villager(guest).unwrap().working {
+            t.tick();
+        }
+        let y = t.world.walk(c).floor as f32 + 1.0;
+        let v = t.villagers.iter_mut().find(|v| v.id == guest).unwrap();
+        v.pos = bevy::math::vec3(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+        v.activity = Activity::Idle;
+    };
+
+    // From outside they do not get in, though the trees in there are the nearest.
+    put(&mut t, hearth + ivec2(0, 34));
+    let mut own = 0;
+    for _ in 0..60 {
+        watch_gates(&mut t, 1.0);
+        assert!(!inside(t.villager(guest).unwrap().cell()));
+        own += t.people(PLAYER).filter(|v| !inside(v.cell())).count();
+    }
+    assert!(own > 0, "the town's own people are locked in");
+
+    // From inside they climb out.
+    put(&mut t, hearth + ivec2(12, 12));
+    watch_gates(&mut t, 90.0);
+    assert!(!inside(t.villager(guest).unwrap().cell()), "locked in");
+}
+
+#[test]
+fn soldiers_storm_a_wall_on_their_side_from_behind() {
+    let mut t = garrison();
+    let at = ivec2(front_line(&t) + 24, t.teams[PLAYER].hearth.y - 60);
+    for c in stroke(at - ivec2(0, 6), at + ivec2(0, 6)) {
+        t.paint(PLAYER, Tool::Wall, c, 3);
+    }
+    let rival = t.teams[RIVAL].hearth;
+    for c in stroke(rival + ivec2(-18, -6), rival + ivec2(-18, 6)) {
+        t.paint(RIVAL, Tool::Wall, c, 3);
+    }
+    for _ in 0..900 {
+        if t.work_left_for(PLAYER) + t.work_left_for(RIVAL) == 0 {
+            break;
+        }
+        run(&mut t, 1.0);
+    }
+    run(&mut t, 90.0);
+    let before = t.teams[RIVAL].lost;
+    t.teams[RIVAL].soldier_share = 60;
+    run(&mut t, 60.0);
+    assert_eq!(t.teams[RIVAL].lost, before, "they run into the arrows");
+
+    // Now and then a few get behind it.
+    let walls: Vec<IVec2> = t.plan.front.cutouts().collect();
+    let (mut climbed, mut hit) = (false, false);
+    for _ in 0..20 {
+        let mut spots = [-6, -4, -2, 0, 2, 4, 6, 8]
+            .map(|y| at + ivec2(-5, y))
+            .into_iter();
+        for v in t.villagers.iter_mut().filter(|v| v.team == RIVAL) {
+            // Whoever stands still has no way left to go.
+            if v.soldier
+                && v.activity == Activity::Patrol
+                && v.previous == v.pos
+                && let Some(c) = spots.next()
+            {
+                let y = t.world.walk(c).floor as f32 + 1.0;
+                v.pos = vec3(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+                v.activity = Activity::Idle;
+            }
+        }
+        for _ in 0..(15.0 / STEP) as u32 {
+            watch_gates(&mut t, STEP);
+            climbed |= t.people(RIVAL).any(|v| {
+                let c = v.cell();
+                walls.contains(&c) && v.pos.y > t.world.surface(c) as f32 + 5.0
+            });
+            // No arrows reach that far from the rival's own wall, so this takes a spear.
+            let runs = |v: &voxel_rts::sim::Villager| v.soldier && v.activity == Activity::Flee;
+            hit |= t.teams[PLAYER].lost > 0 || t.people(PLAYER).any(runs);
+        }
+        if climbed && hit {
+            return;
+        }
+    }
+    panic!("climbed: {climbed}, hit: {hit}");
+}
+
+#[test]
+fn soldiers_who_line_up_behind_a_wall_storm_it() {
+    let mut t = garrison();
+    let at = ivec2(front_line(&t) + 24, t.teams[PLAYER].hearth.y - 60);
+    for c in stroke(at - ivec2(0, 6), at + ivec2(0, 6)) {
+        t.paint(RIVAL, Tool::Wall, c, 3);
+    }
+    for _ in 0..900 {
+        if t.work_left_for(RIVAL) == 0 {
+            break;
+        }
+        run(&mut t, 1.0);
+    }
+    t.teams[RIVAL].soldier_share = 10;
+    run(&mut t, 90.0);
+    assert!(t.people(RIVAL).any(|v| t.is_on_wall(v)));
+    t.teams[PLAYER].soldier_share = 100;
+    run(&mut t, 2.0);
+    // The rival's own side is the back.
+    for c in stroke(at + ivec2(6, -6), at + ivec2(6, 6)) {
+        t.paint(PLAYER, Tool::Rally, c, 1);
+    }
+    run(&mut t, 1.0);
+    // Skips the long march under the arrows of the wall.
+    for v in &mut t.villagers {
+        if let Some(c) = v.rally {
+            let y = t.world.walk(c).floor as f32 + 1.0;
+            v.pos = vec3(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+            v.activity = Activity::Wander;
+        }
+    }
+    let mut climbed = false;
+    for _ in 0..(30.0 / STEP) as u32 {
+        t.tick();
+        climbed |= t.people(PLAYER).any(|v| {
+            let c = v.cell();
+            (c - at).abs().cmple(ivec2(2, 9)).all() && v.pos.y > t.world.surface(c) as f32 + 5.0
+        });
+    }
+    assert!(climbed);
+}

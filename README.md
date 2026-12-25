@@ -95,10 +95,14 @@ the rest patrol along the foot of the walls on your own side. Soldiers do not ga
 still run for water when there is a fire.
 
 A finished town wall can be climbed, up or down, only at its back: the side facing away from the front
-line. That goes for everyone, of either town. If the wall runs towards the line, the back is the side
+line. If the wall runs towards the line, the back is the side
 nearer to its town's first storage, and if it goes all the way around the town, it is the inside. The
-ends of a wall cannot be climbed. Gates stay open to all. Somebody with no other way at all may still
-climb the front, so nobody is ever stuck.
+ends of a wall cannot be climbed. Somebody with no other way at all may still climb the front of
+their own town's walls.
+
+Gates open only for the town they belong to, and the other town can never climb the front. Whoever
+gets behind a wall can climb it, and can always climb down the front to get away. People take no work
+that a wall keeps them from, and drop what they are doing if one shuts them out.
 
 Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
@@ -110,10 +114,12 @@ and set homes and storage on fire, without crossing the line: they walk up to it
 Arrows fly 16 voxels plus the aggression, so they reach that far, and soldiers on a wall make use of
 that too. At 0 soldiers keep to their own side, apart from those on a wall, as described below.
 
-On top of a wall only arrows from another wall can hit a soldier, and the battlements stop half of
-those. From there they shoot at anyone from
-the other town within 16 voxels, on either side of the front line, once every two and a half seconds.
-An arrow kills or sends running with the same odds as a spear.
+On top of a wall a soldier can be hit only by arrows from another wall, half of which the battlements
+stop, and by enemies who have climbed up. Soldiers who come within ten voxels of someone on a wall
+storm it if they can get behind it, on their own side of the front line or from a rally line. Those on
+top fight back with spears, and shoot at anyone from the other town who is below and within 16 voxels,
+on either side of the front line, once every two and a half seconds. An arrow kills or sends running
+with the same odds as a spear.
 
 The two nearest soldiers go after each intruder. A blow either kills or sends the victim running home,
 with even odds. Whoever runs drops their load and is let go. Someone else takes over the work of the

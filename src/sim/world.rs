@@ -2,7 +2,8 @@
 
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 
-use super::climb::WALL;
+use super::TeamId;
+use super::climb::{OWNER, WALL};
 use super::rng::{Rng, fbm, hash};
 use super::route::STEPS;
 use super::voxel::{Material, Voxel};
@@ -240,6 +241,31 @@ impl World {
         };
         let open = |i: usize| wall & (1 << i) != 0;
         climbs && !STEPS.iter().position(|s| s.0 == step).is_some_and(open)
+    }
+
+    /// Whether a step between neighbours is barred to a team: into another town's gate, or up the
+    /// front of its wall. Down the front they may go, so nobody is locked in.
+    pub fn is_shut(&self, team: TeamId, from: IVec2, to: IVec2) -> bool {
+        let wall = self.climbs[cell_index(to)];
+        if wall & WALL == 0 || (wall >> OWNER) as TeamId == team {
+            return false;
+        }
+        if self.is_gateway(to) {
+            !self.is_gateway(from)
+        } else {
+            self.is_front(from, to)
+        }
+    }
+
+    /// The team whose finished wall someone could stand on at a cell.
+    pub(super) fn wall_owner(&self, c: IVec2) -> Option<TeamId> {
+        let wall = self.climbs[cell_index(c)];
+        (wall & WALL != 0 && !self.is_gateway(c)).then_some((wall >> OWNER) as TeamId)
+    }
+
+    /// Whether a cell of a finished wall is a way through it.
+    fn is_gateway(&self, c: IVec2) -> bool {
+        self.climbs[cell_index(c)] & WALL != 0 && self.walk(c).floor as i32 <= self.surface(c) + 2
     }
 
     pub fn walk(&self, c: IVec2) -> Walk {

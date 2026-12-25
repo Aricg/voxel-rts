@@ -231,8 +231,11 @@ impl Settlement {
             .filter(|p| Some(*p) != mine)
             .collect();
         let posts = &self.teams[team].posts;
-        let held = posts.iter().find(|p| Some(p.at) == mine).copied();
-        let free = posts.iter().find(|p| !taken.contains(&p.at)).copied();
+        let mut open = posts
+            .iter()
+            .filter(|p| p.at == me || self.can_reach(i, p.foot, 0));
+        let held = open.clone().find(|p| Some(p.at) == mine).copied();
+        let free = open.find(|p| !taken.contains(&p.at)).copied();
         // The line draws people along the wall as it moves, but not for the sake of a few steps.
         let post = match (held, free) {
             (Some(held), Some(free)) if free.from_line + WORTH_MOVING < held.from_line => {
@@ -250,7 +253,9 @@ impl Settlement {
             return;
         }
         let posts = self.teams[team].posts.iter().copied();
-        let mut beats: Vec<Post> = posts.filter(|p| !p.is_across()).collect();
+        let mut beats: Vec<Post> = posts
+            .filter(|p| !p.is_across() && self.can_reach(i, p.foot, 1))
+            .collect();
         let nearest = beats.first().map_or(0.0, |p| p.from_line);
         beats.retain(|p| p.from_line <= nearest + NEARBY);
         if beats.is_empty() {

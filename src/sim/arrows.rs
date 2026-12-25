@@ -5,7 +5,6 @@ use bevy::math::{IVec2, IVec3, Vec3};
 use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
-use super::plan::Cell;
 use super::villager::Activity;
 use super::{STEP, Settlement, TeamId};
 
@@ -41,18 +40,26 @@ pub(super) struct Arrow {
 }
 
 impl Settlement {
-    /// Whether someone stands guard on top of a wall, where only arrows from other walls can hit
-    /// them.
+    /// Whether a soldier is up on a wall of their own, where only arrows from other walls and
+    /// enemies who have climbed up can hit them.
     pub fn is_on_wall(&self, v: &super::Villager) -> bool {
-        let c = v.cell();
         v.soldier
-            && (v.post == Some(c) || v.rally == Some(c))
-            && matches!(v.activity, Activity::Idle | Activity::Patrol)
-            && v.pos.y > self.world.walk(c).floor as f32 + 0.5
-            && (self.teams[v.team].posts.iter().any(|p| p.at == c)
-                || v.rally.is_some()
-                    && self.plan.get(c) == Cell::Wall
-                    && self.world.walk(c).floor as i32 > self.world.surface(c) + 2)
+            && self.is_on_top(v, v.team)
+            && matches!(
+                v.activity,
+                Activity::Idle | Activity::Patrol | Activity::Attack { .. }
+            )
+    }
+
+    fn is_on_top(&self, v: &super::Villager, owner: TeamId) -> bool {
+        let c = v.cell();
+        self.world.wall_owner(c) == Some(owner) && v.pos.y > self.world.walk(c).floor as f32 + 0.5
+    }
+
+    /// Whether an enemy is on top of one of a team's walls, where it takes spears to fight them.
+    pub(super) fn has_stormed(&self, team: TeamId, enemy: usize) -> bool {
+        let v = &self.villagers[enemy];
+        v.team != team && self.is_on_top(v, team)
     }
 
     /// How far arrows fly, in cells. It grows with the aggression, so that soldiers can hit
@@ -113,7 +120,9 @@ impl Settlement {
                 let far = |e: &usize| (self.villagers[*e].cell() - me).length_squared();
                 let near = targets.iter().copied().filter(|&e| {
                     let v = &self.villagers[e];
-                    !hunted.contains(&v.id) && self.can_shoot(team, me, v.cell())
+                    !hunted.contains(&v.id)
+                        && !self.has_stormed(team, e)
+                        && self.can_shoot(team, me, v.cell())
                 });
                 let Some(e) = near.min_by_key(far) else {
                     continue;

@@ -1,17 +1,21 @@
 //! Which side of a town wall can be climbed: only the back, which faces away from the front line. A
-//! wall around a whole town can be climbed from the inside.
+//! wall around a whole town can be climbed from the inside. Also where people can still go, with the
+//! other town's gates shut to them.
 
 use bevy::math::{IVec2, Vec2, ivec2};
+use bevy::platform::collections::HashSet;
 
 use super::blueprint::{SIDES, SiteKind};
 use super::plan::{Cell, stamp};
-use super::route::STEPS;
-use super::world::{CELLS, cell_index, in_map};
+use super::route::{STEPS, is_open};
+use super::world::{CELLS, World, cell_at, cell_index, in_map};
 use super::{Settlement, TeamId};
 
 /// Set for cells of finished walls. The lower bits say from which neighbours, in the order of
 /// [`STEPS`], people can climb up, and to which they can climb down.
 pub(super) const WALL: u16 = 1 << 8;
+/// From this bit on is the team that a wall belongs to.
+pub(super) const OWNER: u16 = 9;
 /// Width of the square around a cell of wall that shows which way the wall runs.
 const LOCAL: i32 = 13;
 /// How far from a cell the ground on either side of a wall may be.
@@ -31,7 +35,79 @@ pub(super) struct Rings {
     inside: Vec<Option<Vec<bool>>>,
 }
 
+/// Where a team can get to in spite of another town's walls and gates.
+pub(super) struct Areas {
+    /// Within an area people can go anywhere.
+    area: Vec<u32>,
+    /// The areas that can be reached from each, itself included.
+    reached: Vec<HashSet<u32>>,
+}
+
+impl Areas {
+    fn new(world: &World, team: TeamId) -> Self {
+        const NONE: u32 = u32::MAX;
+        let mut area = vec![NONE; CELLS];
+        let mut drops: Vec<(IVec2, IVec2)> = Vec::new();
+        let mut count = 0;
+        let mut next = Vec::new();
+        for i in 0..CELLS {
+            if area[i] != NONE {
+                continue;
+            }
+            area[i] = count;
+            next.push(cell_at(i));
+            while let Some(c) = next.pop() {
+                for (s, _) in STEPS {
+                    let q = c + s;
+                    if !in_map(q) || area[cell_index(q)] == count || !is_open(world, team, c, s) {
+                        continue;
+                    }
+                    if !is_open(world, team, q, -s) {
+                        // They can get down there, but not back up.
+                        drops.push((c, q));
+                    } else if area[cell_index(q)] == NONE {
+                        area[cell_index(q)] = count;
+                        next.push(q);
+                    }
+                }
+            }
+            count += 1;
+        }
+        let mut ways: Vec<HashSet<u32>> = vec![HashSet::default(); count as usize];
+        for (c, q) in drops {
+            ways[area[cell_index(c)] as usize].insert(area[cell_index(q)]);
+        }
+        let reached = (0..count).map(|from| {
+            let mut reached = HashSet::default();
+            let mut next = vec![from];
+            while let Some(a) = next.pop() {
+                if reached.insert(a) {
+                    next.extend(&ways[a as usize]);
+                }
+            }
+            reached
+        });
+        Self {
+            reached: reached.collect(),
+            area,
+        }
+    }
+}
+
 impl Settlement {
+    /// Whether another town's walls and gates leave someone a way to within `reach` of a cell.
+    pub(super) fn can_reach(&self, i: usize, goal: IVec2, reach: i32) -> bool {
+        let v = &self.villagers[i];
+        let Some(areas) = self.areas.get(v.team) else {
+            return true;
+        };
+        let area = |c: IVec2| areas.area[cell_index(c)];
+        let reached = &areas.reached[area(v.cell()) as usize];
+        reached.contains(&area(goal))
+            || (reach > 0 && areas.reached.len() > 1)
+                && (stamp(goal, reach * 2 + 1).into_iter()).any(|c| reached.contains(&area(c)))
+    }
+
     /// Works out the back of every finished wall. A damaged one keeps it.
     pub(super) fn find_backs(&mut self, line: &[IVec2]) {
         let unfinished = self.unfinished_sites();
@@ -42,6 +118,7 @@ impl Settlement {
             .collect();
         if walls.is_empty() {
             self.world.climbs.fill(0);
+            self.areas.clear();
             return;
         }
         if self.rings.revision != self.revision {
@@ -63,7 +140,7 @@ impl Settlement {
                 let mut around = stamp(c, THICKEST * 2 + 1).into_iter();
                 around.any(|q| reached[cell_index(q)])
             };
-            climbs[k] = WALL;
+            climbs[k] = WALL | (team as u16) << OWNER;
             if SIDES.iter().all(|s| cells[cell_index(c + *s)]) {
                 // Too far in to be climbed.
                 continue;
@@ -84,7 +161,11 @@ impl Settlement {
                 }
             }
         }
-        self.world.climbs = climbs;
+        if self.world.climbs != climbs {
+            self.world.climbs = climbs;
+            let teams = 0..self.teams.len();
+            self.areas = teams.map(|t| Areas::new(&self.world, t)).collect();
+        }
     }
 
     /// Finds out which walls go all the way around a town.

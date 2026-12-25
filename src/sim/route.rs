@@ -5,6 +5,7 @@ use std::collections::BinaryHeap;
 
 use bevy::math::{IVec2, ivec2};
 
+use super::TeamId;
 use super::world::{CELLS, WalkKind, World, cell_index, in_map};
 
 pub(super) const STEPS: [(IVec2, f32); 8] = [
@@ -69,12 +70,19 @@ fn step_cost(world: &World, from: IVec2, to: IVec2) -> f32 {
         }
 }
 
+/// Whether no wall or gate of another town bars a step, or the corner it cuts.
+pub(super) fn is_open(world: &World, team: TeamId, c: IVec2, step: IVec2) -> bool {
+    let shut = |s: IVec2| s != IVec2::ZERO && world.is_shut(team, c, c + s);
+    !shut(step) && (step.x == 0 || step.y == 0 || !shut(step.with_x(0)) && !shut(step.with_y(0)))
+}
+
 impl Router {
     /// Cells to walk through to get within `reach` of `goal`, excluding the start. Never enters
-    /// `closed` cells from outside them.
+    /// `closed` cells from outside them, nor gates and walls that are shut to the team.
     pub fn find(
         &mut self,
         world: &World,
+        team: TeamId,
         start: IVec2,
         goal: IVec2,
         reach: i32,
@@ -106,7 +114,7 @@ impl Router {
             let inside = closed(c);
             for (s, length) in STEPS {
                 let q = c + s;
-                if !in_map(q) || (!inside && closed(q)) {
+                if !in_map(q) || (!inside && closed(q)) || !is_open(world, team, c, s) {
                     continue;
                 }
                 let mut cost = step_cost(world, c, q) * length;

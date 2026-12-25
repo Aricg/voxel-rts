@@ -130,6 +130,14 @@ impl Front {
         theirs(self.pull_side(c)) || theirs(self.side(c))
     }
 
+    /// Whether soldiers of a team have to keep off a cell. An attack may take them into buildings
+    /// that the other town has on their side of the line, such as on to a wall.
+    pub(super) fn is_closed(&self, team: TeamId, c: IVec2, attacks: bool) -> bool {
+        let theirs = |side: Option<TeamId>| side.is_some_and(|side| side != team);
+        let (pull, side) = (theirs(self.pull_side(c)), theirs(self.side(c)));
+        if attacks { pull && side } else { pull || side }
+    }
+
     /// Ground under finished buildings that stand on the other town's side of the line.
     pub fn cutouts(&self) -> impl Iterator<Item = IVec2> + '_ {
         let built = self.built.iter().enumerate();

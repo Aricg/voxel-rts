@@ -549,6 +549,7 @@ impl Settlement {
         cells.retain(|c| !soldier || !self.plan.front.is_off_limits(team, *c));
         cells.sort_by_key(|c| (c.y, c.x));
         cells.dedup();
+        cells.retain(|c| self.can_reach(i, *c, THROW));
         cells.into_iter().min_by_key(|c| {
             let covered = others
                 .iter()
@@ -593,6 +594,7 @@ impl Settlement {
         let source = wells
             .chain(self.fires.shore.iter().copied())
             .filter(|c| !soldier || !self.plan.front.is_off_limits(team, *c))
+            .filter(|c| self.can_reach(i, *c, 2))
             .min_by_key(there_and_back)
             .unwrap_or(self.teams[team].hearth);
         let v = &mut self.villagers[i];
@@ -622,6 +624,9 @@ impl Settlement {
         if (target - me).abs().max_element() > THROW {
             self.villagers[i].target = target;
             if self.send(i, target, THROW) {
+                return;
+            }
+            if self.villagers[i].activity != Activity::Douse {
                 return;
             }
         }
