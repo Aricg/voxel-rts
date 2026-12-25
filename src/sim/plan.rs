@@ -117,9 +117,8 @@ impl Plan {
 
     /// Paints for one team. Returns whether anything changed.
     ///
-    /// Buildings always win over paths, so a path dragged through a house stops at one wall and
-    /// carries on from the other. Fields give way to everything: a path cuts a lane through them,
-    /// and they never cover what is already there. A path and a wall that cross make a gate,
+    /// Whatever is painted last takes over from what was there, so a path dragged through a house
+    /// cuts it in two. The one exception is a path and a wall that cross, which make a gate
     /// whichever came first. Only paths may cross water, where they become bridges. Nothing
     /// changes where [`Plan::is_open_to`] says no.
     pub fn paint(&mut self, world: &World, team: TeamId, tool: Tool, cells: &[IVec2]) -> bool {
@@ -136,15 +135,15 @@ impl Plan {
             let old = self.cells[i];
             let new = match tool {
                 Tool::Erase => Cell::Empty,
-                Tool::Path if matches!(old, Cell::Empty | Cell::Farm) => Cell::Path,
-                Tool::Path if old == Cell::Wall => Cell::Gate,
-                Tool::Wall if world.is_water(c) => old,
-                Tool::Wall if matches!(old, Cell::Empty | Cell::Farm) => Cell::Wall,
-                Tool::Wall if old == Cell::Path => Cell::Gate,
-                Tool::Farm if old == Cell::Empty && !world.is_water(c) => Cell::Farm,
-                Tool::Home if !world.is_water(c) => Cell::Home,
-                Tool::Yard if !world.is_water(c) => Cell::Yard,
-                _ => old,
+                Tool::Fire => old,
+                Tool::Path if matches!(old, Cell::Wall | Cell::Gate) => Cell::Gate,
+                Tool::Path => Cell::Path,
+                _ if world.is_water(c) => old,
+                Tool::Wall if matches!(old, Cell::Path | Cell::Gate) => Cell::Gate,
+                Tool::Wall => Cell::Wall,
+                Tool::Farm => Cell::Farm,
+                Tool::Home => Cell::Home,
+                Tool::Yard => Cell::Yard,
             };
             if tool == Tool::Erase {
                 self.kept_clear[i] |= 1 << team;

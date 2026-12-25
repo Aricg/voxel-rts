@@ -8,7 +8,7 @@ use super::blueprint::{SiteKind, cell_of};
 use super::season::Calendar;
 use super::voxel::{Material, Voxel};
 use super::world::{WalkKind, World};
-use super::{Edit, STEP, Settlement, Stock, TeamId, VOXELS_PER_LOAD};
+use super::{Edit, SHARES, STEP, Settlement, Stock, TeamId, VOXELS_PER_LOAD};
 
 const SPEED: f32 = 6.5;
 const PATH_SPEED: f32 = 10.5;
@@ -70,6 +70,8 @@ pub struct Villager {
     pub(super) reaped: u32,
     /// Units of stock in the load being brought home.
     load: u32,
+    /// Shares of material taken from old buildings, on the way back to the yard.
+    salvage: Stock,
     /// Whether they carry a full bucket.
     pub bucket: bool,
     /// The flames and the water a firefighter has in mind. A soldier on guard looks at the first.
@@ -99,6 +101,7 @@ impl Villager {
             rows: VecDeque::new(),
             reaped: 0,
             load: 0,
+            salvage: Stock::default(),
             bucket: false,
             target: c,
             water: c,
@@ -245,6 +248,7 @@ impl Settlement {
                         self.teams[team].harvested += load;
                     }
                 }
+                self.store_salvage(i);
                 self.villagers[i].activity = Activity::Idle;
             }
             Activity::Fetch { material } => {
@@ -380,6 +384,13 @@ impl Settlement {
                 _ => break,
             }
         }
+        if material.is_some() {
+            // Split the unit so that the shares of all voxels add up to exactly one.
+            let n = edits.len() as u32;
+            for (k, e) in (0..).zip(&mut edits) {
+                e.cost = SHARES * (k + 1) / n - SHARES * k / n;
+            }
+        }
         self.revision += 1;
         self.villagers[i].edits = edits;
         match material {
@@ -429,6 +440,17 @@ impl Settlement {
             let v = &mut self.villagers[i];
             v.carrying = None;
             v.activity = Activity::Idle;
+            let Stock { wood, stone, .. } = v.salvage;
+            if wood + stone > 0 {
+                let most = if wood >= stone {
+                    Material::Wood
+                } else {
+                    Material::Stone
+                };
+                v.carry_home(most, 0);
+                let yard = self.nearest_yard(i);
+                self.send(i, yard, 2);
+            }
             return;
         };
         let me = self.villagers[i].cell();
@@ -436,10 +458,28 @@ impl Settlement {
         if (goal - me).abs().max_element() > REACH && self.send(i, goal, REACH - 1) {
             return;
         }
-        let v = &mut self.villagers[i];
-        if v.work_at(goal, SECONDS_PER_VOXEL) {
-            v.edits.pop_front();
-            self.apply(e);
+        // Swapping a voxel for another means taking the old one out first.
+        let now = self.world.get(e.at);
+        let swap =
+            now.material().is_some() && now != e.voxel && e.voxel != self.world.natural(e.at);
+        let seconds = SECONDS_PER_VOXEL * if swap { 2.0 } else { 1.0 };
+        if self.villagers[i].work_at(goal, seconds) {
+            self.villagers[i].edits.pop_front();
+            let left = self.apply(e);
+            for m in [Material::Wood, Material::Stone] {
+                *self.villagers[i].salvage.of_mut(m) += left.of(m);
+            }
+        }
+    }
+
+    /// Adds the material a villager saved from old buildings to the stores.
+    fn store_salvage(&mut self, i: usize) {
+        let saved = std::mem::take(&mut self.villagers[i].salvage);
+        let team = &mut self.teams[self.villagers[i].team];
+        for m in [Material::Wood, Material::Stone] {
+            let shares = team.salvage.of(m) + saved.of(m);
+            *team.stock.of_mut(m) += shares / SHARES;
+            *team.salvage.of_mut(m) = shares % SHARES;
         }
     }
 

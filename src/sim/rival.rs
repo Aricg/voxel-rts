@@ -181,7 +181,13 @@ impl Settlement {
         let corners = [lo, ivec2(hi.x, lo.y), hi, ivec2(lo.x, hi.y)];
         let mut painted = false;
         for (i, from) in corners.into_iter().enumerate() {
-            painted |= self.drag(team, Tool::Wall, 3, from, corners[(i + 1) % 4]);
+            let line = stroke(from, corners[(i + 1) % 4]);
+            for c in line.flat_map(|c| stamp(c, 3)) {
+                // Leave gaps where buildings stand, or the wall would replace them.
+                if !matches!(self.plan.get(c), Cell::Home | Cell::Yard) {
+                    painted |= self.paint(team, Tool::Wall, c, 1);
+                }
+            }
         }
         if let Some(brain) = &mut self.teams[team].brain {
             brain.walled = painted;

@@ -42,6 +42,15 @@ The map is 512 by 512 voxels. The two towns start 256 voxels apart with the lake
 land is gentle for about 90 voxels around each town and slowly turns to hills further out. Zoom all
 the way out to see nearly the whole map at once.
 
+## Building over things
+
+Whatever you paint last takes over. A path through a house cuts it in two, and a wall, field, yard or
+home replaces what it covers. Any strip of a house narrower than five voxels turns into garden. The
+one exception is a path and a wall that cross: they make a gate.
+
+Villagers take the old building apart and carry its wood and stone back to the yard. You get back
+what it cost, also when you erase it. Burnt parts and crops are lost.
+
 ## What the town needs
 
 The panel in the top left sets what your town has against what it needs, and turns orange where it
@@ -125,7 +134,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 ## Things to try
 
 - Paint two homes close together, then paint across the gap. They become one building.
-- Drag a path towards a wall, or straight through a house.
+- Drag a path up to a house, then another straight through it.
 - Drag a path over the lake.
 - Paint a field, then drag a path through it. The fence opens along the lane.
 - Drag a wall across a street, or a street through a wall. Either way it gets a gate.

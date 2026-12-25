@@ -44,6 +44,8 @@ use world::{CELLS, DEPOSIT_REACH, World, cell_at, cell_index};
 pub const STEP: f32 = 1.0 / 30.0;
 /// Voxels a builder can place from one load of material.
 pub const VOXELS_PER_LOAD: usize = 20;
+/// Shares that one unit of material is split into, to keep track of what each voxel cost.
+const SHARES: u32 = 40;
 const START_VILLAGERS: usize = 6;
 /// The most people one town can have.
 pub const MAX_VILLAGERS: usize = 80;
@@ -65,6 +67,8 @@ pub fn all_cells() -> impl Iterator<Item = IVec2> {
 pub struct Edit {
     pub at: IVec3,
     pub voxel: Voxel,
+    /// Shares of material the builder carries for this voxel.
+    cost: u32,
 }
 
 /// Outstanding work on one part of the blueprint.
@@ -114,6 +118,8 @@ pub struct Team {
     pub posts: Vec<Post>,
     /// Food brought in since the start of the year.
     pub harvested: u32,
+    /// Shares of material brought back from old buildings that do not make a whole unit yet.
+    salvage: Stock,
     /// Part of a unit of food that has been eaten already.
     eaten: f32,
     /// Voxels currently showing stock in the yards.
@@ -138,6 +144,7 @@ impl Team {
             soldier_share: 0,
             posts: Vec::new(),
             harvested: 0,
+            salvage: Stock::default(),
             eaten: 0.0,
             piles: Vec::new(),
             shown_stock: None,
@@ -164,6 +171,9 @@ pub struct Settlement {
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
+    /// What builders put where, and the shares of material it cost. Whoever takes it down gets
+    /// those back. Fire does not update this, so it only counts while the same voxel still stands.
+    laid: HashMap<IVec3, (Voxel, u32)>,
     replan: bool,
     since_replan: f32,
     until_inspection: f32,
@@ -202,6 +212,7 @@ impl Settlement {
             elapsed: 0.0,
             work: Vec::new(),
             touched: HashSet::default(),
+            laid: HashMap::default(),
             replan: false,
             since_replan: 0.0,
             until_inspection: 0.0,
@@ -215,7 +226,10 @@ impl Settlement {
         }
         s.redraw();
         for work in std::mem::take(&mut s.work) {
-            for e in work.edits {
+            for mut e in work.edits {
+                if e.voxel.material().is_some() {
+                    e.cost = SHARES / VOXELS_PER_LOAD as u32;
+                }
                 s.apply(e);
             }
         }
@@ -440,6 +454,7 @@ impl Settlement {
                     Edit {
                         at,
                         voxel: part.voxel,
+                        cost: 0,
                     },
                 ));
             }
@@ -457,7 +472,12 @@ impl Settlement {
                     let team = self.plan.last_owner(c).or_else(nearest);
                     sites + team.unwrap_or_default()
                 });
-                found.push((site, Phase::Clear, Edit { at, voxel: natural }));
+                let edit = Edit {
+                    at,
+                    voxel: natural,
+                    cost: 0,
+                };
+                found.push((site, Phase::Clear, edit));
             }
         }
         // Burnt stumps in the wild are left for new trees to replace.
@@ -468,8 +488,12 @@ impl Settlement {
             if let Some(&site) = site_at.get(&cell_of(at))
                 && !parts.contains_key(&at)
             {
-                let voxel = Voxel::Air;
-                found.push((site, Phase::Clear, Edit { at, voxel }));
+                let edit = Edit {
+                    at,
+                    voxel: Voxel::Air,
+                    cost: 0,
+                };
+                found.push((site, Phase::Clear, edit));
             }
         }
         // Take down from the top, build up from the bottom, and keep neighbours together so a
@@ -493,14 +517,30 @@ impl Settlement {
         }
     }
 
-    /// Puts one voxel into the world if the blueprint still wants it there.
-    fn apply(&mut self, e: Edit) {
+    /// Puts one voxel into the world if the blueprint still wants it there. Returns the shares of
+    /// material left in the builder's hands: what the old voxel cost, or what they brought for
+    /// nothing.
+    fn apply(&mut self, e: Edit) -> Stock {
+        let mut left = Stock::default();
         let wanted = match self.blueprint.parts.get(&e.at) {
             Some(part) => part.voxel,
             None => self.world.natural(e.at),
         };
-        if wanted != e.voxel || is_growing(self.world.get(e.at)) {
-            return;
+        let now = self.world.get(e.at);
+        if wanted != e.voxel || now == e.voxel || is_growing(now) {
+            if let Some(m) = e.voxel.material() {
+                *left.of_mut(m) += e.cost;
+            }
+            return left;
+        }
+        if let Some((voxel, cost)) = self.laid.remove(&e.at)
+            && voxel == now
+            && let Some(m) = voxel.material()
+        {
+            *left.of_mut(m) += cost;
+        }
+        if e.cost > 0 {
+            self.laid.insert(e.at, (e.voxel, e.cost));
         }
         self.world.set(e.at, e.voxel);
         if e.voxel == self.world.natural(e.at) {
@@ -508,6 +548,7 @@ impl Settlement {
         } else {
             self.touched.insert(e.at);
         }
+        left
     }
 
     /// Stacks wood, stone and food in the yards to match the stock.

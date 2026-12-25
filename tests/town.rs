@@ -124,19 +124,97 @@ fn a_path_opens_a_doorway_where_it_meets_a_wall() {
 }
 
 #[test]
-fn a_path_dragged_across_a_home_makes_a_door_on_each_side() {
+fn a_path_dragged_across_a_home_cuts_it_in_two() {
     let mut t = town();
-    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
-    drag(&mut t, Tool::Path, 3, ivec2(-20, 14), ivec2(-20, -14));
+    drag(&mut t, Tool::Home, 15, ivec2(-24, 0), ivec2(-24, 0));
     finish(&mut t);
-    let home = &homes(&t)[0];
-    let on = |z: i32| {
-        home.doors
-            .iter()
-            .any(|d| d.y == t.teams[PLAYER].hearth.y + z)
-    };
-    assert_eq!(home.cells.len(), 81, "the path did not cut the home");
-    assert!(on(4) && on(-4), "doors at {:?}", home.doors);
+    drag(&mut t, Tool::Path, 3, ivec2(-24, 14), ivec2(-24, -14));
+    finish(&mut t);
+    assert_matches_blueprint(&t);
+    let halves = homes(&t);
+    assert_eq!(halves.len(), 2);
+    assert!(halves.iter().all(|h| h.cells.len() == 6 * 15));
+    for z in -14..=14 {
+        let c = t.teams[PLAYER].hearth + ivec2(-24, z);
+        assert!(t.world.get(ivec3(c.x, t.world.surface(c), c.y)).is_path());
+    }
+}
+
+#[test]
+fn whatever_is_painted_last_takes_over() {
+    let tools = [
+        (Tool::Path, Cell::Path),
+        (Tool::Home, Cell::Home),
+        (Tool::Yard, Cell::Yard),
+        (Tool::Farm, Cell::Farm),
+        (Tool::Wall, Cell::Wall),
+    ];
+    for (below, _) in tools {
+        for (above, cell) in tools {
+            let mut t = town();
+            let c = t.teams[PLAYER].hearth + ivec2(-22, 0);
+            t.paint(PLAYER, below, c, 9);
+            t.paint(PLAYER, above, c, 9);
+            let crossing = matches!(
+                (below, above),
+                (Tool::Path, Tool::Wall) | (Tool::Wall, Tool::Path)
+            );
+            let expected = if crossing { Cell::Gate } else { cell };
+            assert_eq!(t.plan.get(c), expected, "{above:?} over {below:?}");
+        }
+    }
+}
+
+/// A town where nobody can gather, so its stores only change through building.
+fn sealed_town() -> Settlement {
+    let mut t = town();
+    for d in &mut t.world.deposits {
+        d.claimed = 1000;
+    }
+    t.teams[PLAYER].stock.wood = 400;
+    t.teams[PLAYER].stock.stone = 400;
+    t
+}
+
+#[test]
+fn taking_a_building_down_returns_what_it_cost() {
+    // Far enough from the yard to leave its fence alone.
+    let spot = ivec2(-24, 0);
+    for (tool, size) in [(Tool::Home, 9), (Tool::Wall, 5)] {
+        let mut t = sealed_town();
+        let before = t.teams[PLAYER].stock;
+        drag(&mut t, tool, size, spot, spot);
+        finish(&mut t);
+        run(&mut t, 20.0);
+        let built = t.teams[PLAYER].stock;
+        assert!(built.stone < before.stone, "{tool:?}");
+        // Paving is free, so this gives everything back.
+        let over = if tool == Tool::Home {
+            Tool::Path
+        } else {
+            Tool::Erase
+        };
+        drag(&mut t, over, size, spot, spot);
+        finish(&mut t);
+        run(&mut t, 20.0);
+        assert_eq!(t.teams[PLAYER].stock, before, "{tool:?}");
+    }
+}
+
+#[test]
+fn burnt_material_does_not_come_back() {
+    let mut t = sealed_town();
+    let before = t.teams[PLAYER].stock;
+    drag(&mut t, Tool::Home, 9, ivec2(-24, 0), ivec2(-24, 0));
+    finish(&mut t);
+    let crew = std::mem::take(&mut t.villagers);
+    drag(&mut t, Tool::Fire, 3, ivec2(-24, 0), ivec2(-24, 0));
+    burn_out(&mut t);
+    drag(&mut t, Tool::Erase, 13, ivec2(-24, 0), ivec2(-24, 0));
+    t.villagers.extend(crew);
+    finish(&mut t);
+    run(&mut t, 20.0);
+    assert!(t.teams[PLAYER].stock.wood < before.wood);
 }
 
 #[test]
@@ -352,18 +430,21 @@ fn a_path_cuts_a_lane_through_a_field_and_opens_its_fence() {
 }
 
 #[test]
-fn fields_give_way_to_homes_and_never_replace_them() {
+fn a_home_replaces_a_field_and_a_field_replaces_a_home() {
     let mut t = town();
     drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
     run(&mut t, 90.0);
     drag(&mut t, Tool::Home, 7, ivec2(-22, 0), ivec2(-22, 0));
-    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
     finish(&mut t);
     let home = &homes(&t)[0];
     assert_eq!(home.cells.len(), 49);
     for c in &home.cells {
         assert!(!t.world.get(ivec3(c.x, home.floor + 1, c.y)).is_crop());
     }
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    assert!(homes(&t).is_empty());
+    assert_matches_blueprint(&t);
 }
 
 #[test]
@@ -480,7 +561,8 @@ fn the_wood_and_stone_a_town_needs_are_what_its_builders_use() {
     for d in &mut t.world.deposits {
         d.claimed = 1000;
     }
-    drag(&mut t, Tool::Home, 9, ivec2(-14, 0), ivec2(-14, 0));
+    // Away from the yard, whose fence would open and give some wood back.
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
     drag(&mut t, Tool::Wall, 3, ivec2(14, -5), ivec2(14, 5));
     t.teams[PLAYER].stock.wood = 0;
     t.teams[PLAYER].stock.stone = 0;
