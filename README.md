@@ -1,6 +1,6 @@
 # Voxel RTS
 
-Paint paths, homes and yards on a voxel landscape, and a crowd of two-voxel-tall villagers builds
+Paint paths, homes, yards and fields on a voxel landscape, and a crowd of two-voxel-tall villagers builds
 the town to match. Written in Rust with [Bevy](https://bevy.org).
 
 ## Run it
@@ -23,7 +23,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Input | Does |
 | --- | --- |
 | Left-drag | Paint |
-| 1, 2, 3, 4 | Path, homes, yard, erase |
+| 1, 2, 3, 4, 5 | Path, homes, yard, farm, erase |
 | [ and ] | Brush size |
 | WASD or arrows | Move |
 | Q, E or right-drag | Turn |
@@ -36,6 +36,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 - Paint two homes close together, then paint across the gap. They become one building.
 - Drag a path towards a wall, or straight through a house.
 - Drag a path over the lake.
+- Paint a field, then drag a path through it. The fence opens along the lane.
 - Erase part of a house, or a strip the town should leave alone.
 
 ## Where things are
@@ -46,6 +47,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | `src/sim/plan.rs` | What has been painted |
 | `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
 | `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
+| `src/sim/farm.rs` | Crops and field work |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/growth.rs` | How the town spreads by itself |
 | `src/game/` | Window, camera, brush, meshes and toolbar |

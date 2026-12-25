@@ -83,6 +83,7 @@ fn paint_demo(town: &mut Settlement) {
     };
     line(Tool::Path, 3, ivec2(-44, 11), ivec2(40, 11));
     line(Tool::Path, 3, ivec2(-13, 11), ivec2(-13, -34));
+    line(Tool::Farm, 15, ivec2(-43, 21), ivec2(-41, 32));
     line(Tool::Home, 9, ivec2(-26, 20), ivec2(-14, 20));
     line(Tool::Home, 7, ivec2(-14, 20), ivec2(-14, 30));
     line(Tool::Home, 9, ivec2(4, 21), ivec2(4, 21));

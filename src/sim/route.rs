@@ -20,6 +20,7 @@ const STEPS: [(IVec2, f32); 8] = [
 
 /// Cost of walking one voxel along a path, compared with 1 on open ground.
 const PATH_COST: f32 = 0.6;
+const FIELD_COST: f32 = 1.6;
 /// Walls and wide water are allowed but very expensive. A villager who gets built in can climb
 /// out, and nobody is ever stuck for good.
 const CLIMB_COST: f32 = 160.0;
@@ -58,6 +59,7 @@ fn step_cost(world: &World, from: IVec2, to: IVec2) -> f32 {
         + match b.kind {
             WalkKind::Path => PATH_COST,
             WalkKind::Ground => 1.0,
+            WalkKind::Field => FIELD_COST,
             WalkKind::Obstacle => OBSTACLE_COST,
         }
 }

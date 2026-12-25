@@ -14,11 +14,12 @@ const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
 const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
 
-const TOOLS: [(Tool, &str, KeyCode); 4] = [
+const TOOLS: [(Tool, &str, KeyCode); 5] = [
     (Tool::Path, "1  Path", KeyCode::Digit1),
     (Tool::Home, "2  Homes", KeyCode::Digit2),
     (Tool::Yard, "3  Yard", KeyCode::Digit3),
-    (Tool::Erase, "4  Erase", KeyCode::Digit4),
+    (Tool::Farm, "4  Farm", KeyCode::Digit4),
+    (Tool::Erase, "5  Erase", KeyCode::Digit5),
 ];
 
 #[derive(Component)]

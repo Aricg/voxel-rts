@@ -11,6 +11,7 @@ pub enum Cell {
     Path,
     Home,
     Yard,
+    Farm,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -18,6 +19,7 @@ pub enum Tool {
     Path,
     Home,
     Yard,
+    Farm,
     Erase,
 }
 
@@ -70,7 +72,9 @@ impl Plan {
     /// Paints a square stamp. Returns whether anything changed.
     ///
     /// Buildings always win over paths, so a path dragged through a house stops at one wall and
-    /// carries on from the other. Only paths may cross water, where they become bridges.
+    /// carries on from the other. Fields give way to everything: a path cuts a lane through them,
+    /// and they never cover what is already there. Only paths may cross water, where they become
+    /// bridges.
     pub fn paint(&mut self, world: &World, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {
@@ -82,7 +86,8 @@ impl Plan {
             let old = self.cells[i];
             let new = match tool {
                 Tool::Erase => Cell::Empty,
-                Tool::Path if old == Cell::Empty => Cell::Path,
+                Tool::Path if matches!(old, Cell::Empty | Cell::Farm) => Cell::Path,
+                Tool::Farm if old == Cell::Empty && !world.is_water(c) => Cell::Farm,
                 Tool::Home if !world.is_water(c) => Cell::Home,
                 Tool::Yard if !world.is_water(c) => Cell::Yard,
                 _ => old,

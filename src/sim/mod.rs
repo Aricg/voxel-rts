@@ -4,6 +4,7 @@
 //! tests can run hours of play in seconds.
 
 pub mod blueprint;
+pub mod farm;
 mod growth;
 pub mod plan;
 mod rng;
@@ -18,6 +19,7 @@ use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 use bevy::platform::collections::{HashMap, HashSet};
 
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
+use farm::Fields;
 use plan::{Cell, Plan, Tool};
 use rng::Rng;
 pub use rng::hash;
@@ -83,6 +85,7 @@ pub struct Settlement {
     pub blueprint: Blueprint,
     pub villagers: Vec<Villager>,
     pub stock: Stock,
+    pub fields: Fields,
     /// Whether the settlement may add to the plan by itself.
     pub growing: bool,
     pub hearth: IVec2,
@@ -116,6 +119,7 @@ impl Settlement {
                 wood: 40,
                 stone: 24,
             },
+            fields: Fields::default(),
             growing: true,
             hearth,
             revision: 0,
@@ -173,6 +177,7 @@ impl Settlement {
             self.tick_villager(i);
         }
         self.show_stock();
+        self.tick_fields();
         self.regrow_trees();
         self.tick_growth();
     }
@@ -214,6 +219,7 @@ impl Settlement {
         self.since_replan = 0.0;
         self.revision += 1;
         self.blueprint = Blueprint::draw(&self.world, &mut self.plan, Some(self.hearth));
+        self.relay_fields();
 
         // Which building ground is under a tree or boulder?
         let mut site_at: HashMap<IVec2, usize> = HashMap::default();

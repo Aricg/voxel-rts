@@ -35,6 +35,8 @@ pub enum WalkKind {
     #[default]
     Ground,
     Path,
+    /// Farmland. Walkable, but people go round it when that is not much further.
+    Field,
     Obstacle,
 }
 
@@ -227,6 +229,8 @@ impl World {
                 WalkKind::Obstacle
             } else if v.is_path() {
                 WalkKind::Path
+            } else if matches!(v, Voxel::Tilled | Voxel::Furrow) {
+                WalkKind::Field
             } else {
                 WalkKind::Ground
             },

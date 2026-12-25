@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use bevy::math::{IVec2, Vec2, Vec3, ivec2, vec2, vec3};
 
 use super::blueprint::cell_of;
-use super::voxel::Material;
+use super::voxel::{Material, Voxel};
 use super::world::{WalkKind, World};
 use super::{Edit, STEP, Settlement, VOXELS_PER_LOAD};
 
@@ -34,6 +34,8 @@ pub enum Activity {
         material: Material,
     },
     Build,
+    /// Sowing a few beds of a field.
+    Sow,
     /// Nothing to do, so taking a stroll.
     Wander,
 }
@@ -48,6 +50,8 @@ pub struct Villager {
     pub carrying: Option<Material>,
     /// Voxels this villager has promised to place.
     pub edits: VecDeque<Edit>,
+    /// Beds this villager is on the way to work on.
+    pub(super) rows: VecDeque<IVec2>,
     /// Picks clothes and hair.
     pub look: u32,
     /// True while swinging a tool.
@@ -66,6 +70,7 @@ impl Villager {
             activity: Activity::Idle,
             carrying: None,
             edits: VecDeque::new(),
+            rows: VecDeque::new(),
             look,
             working: false,
             route: VecDeque::new(),
@@ -84,6 +89,24 @@ impl Villager {
         }
     }
 
+    pub(super) fn start_field_work(&mut self, rows: VecDeque<IVec2>, activity: Activity) {
+        self.rows = rows;
+        self.activity = activity;
+        self.timer = 0.0;
+    }
+
+    /// Swings a tool at a cell. Returns true each time `seconds` of work are done.
+    pub(super) fn work_at(&mut self, c: IVec2, seconds: f32) -> bool {
+        self.face(c);
+        self.working = true;
+        self.timer += STEP;
+        let done = self.timer >= seconds;
+        if done {
+            self.timer = 0.0;
+        }
+        done
+    }
+
     /// Moves along the route. Returns true once there is nowhere left to go.
     fn walk(&mut self, world: &World) -> bool {
         let Some(&next) = self.route.front() else {
@@ -96,7 +119,7 @@ impl Villager {
         let flat = vec2(goal.x - self.pos.x, goal.z - self.pos.z);
         let speed = match world.walk(self.cell()).kind {
             WalkKind::Path => PATH_SPEED,
-            WalkKind::Ground => SPEED,
+            WalkKind::Ground | WalkKind::Field => SPEED,
             WalkKind::Obstacle => SPEED * 0.5,
         };
         let step = speed * STEP;
@@ -149,6 +172,7 @@ impl Settlement {
                 v.activity = Activity::Build;
             }
             Activity::Build => self.build(i),
+            Activity::Sow => self.tend(i),
             Activity::Wander => {
                 let v = &mut self.villagers[i];
                 v.timer -= STEP;
@@ -159,9 +183,11 @@ impl Settlement {
         }
     }
 
-    fn send(&mut self, i: usize, goal: IVec2, reach: i32) {
+    /// Sets off towards a cell. Returns false if there is no need to walk.
+    pub(super) fn send(&mut self, i: usize, goal: IVec2, reach: i32) -> bool {
         let start = self.villagers[i].cell();
         self.villagers[i].route = self.router.find(&self.world, start, goal, reach).into();
+        !self.villagers[i].route.is_empty()
     }
 
     /// The nearest yard, or the hearth if every yard was erased.
@@ -175,6 +201,10 @@ impl Settlement {
     }
 
     fn choose(&mut self, i: usize) {
+        let farmers = self.villagers.iter().filter(|v| !v.rows.is_empty()).count();
+        if farmers < self.villagers.len().div_ceil(3) && self.take_field_work(i) {
+            return;
+        }
         let builders = self
             .villagers
             .iter()
@@ -222,7 +252,11 @@ impl Settlement {
                 let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > 0);
                 supplied && self.is_clear(w) && crowd[w] < self.room_for_builders(w)
             })
-            .min_by_key(|&w| (self.work[w].middle - me).length_squared());
+            .min_by_key(|&w| {
+                // Tilling is quick and crops need the time, so it goes ahead of building.
+                let tilling = matches!(self.work[w].edits[0].voxel, Voxel::Tilled | Voxel::Furrow);
+                (!tilling, (self.work[w].middle - me).length_squared())
+            });
         let Some(w) = best else { return false };
 
         let first = self.work[w].edits[0];
@@ -278,18 +312,11 @@ impl Settlement {
         };
         let me = self.villagers[i].cell();
         let goal = cell_of(e.at);
-        if (goal - me).abs().max_element() > REACH {
-            self.send(i, goal, REACH - 1);
-            if !self.villagers[i].route.is_empty() {
-                return;
-            }
+        if (goal - me).abs().max_element() > REACH && self.send(i, goal, REACH - 1) {
+            return;
         }
         let v = &mut self.villagers[i];
-        v.face(goal);
-        v.working = true;
-        v.timer += STEP;
-        if v.timer >= SECONDS_PER_VOXEL {
-            v.timer = 0.0;
+        if v.work_at(goal, SECONDS_PER_VOXEL) {
             v.edits.pop_front();
             self.apply(e);
         }

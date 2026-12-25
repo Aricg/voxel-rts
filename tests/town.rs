@@ -2,6 +2,7 @@
 
 use bevy::math::{IVec2, ivec2, ivec3};
 use voxel_rts::sim::blueprint::{Site, SiteKind};
+use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::voxel::Voxel;
 use voxel_rts::sim::{STEP, Settlement};
@@ -216,4 +217,78 @@ fn the_same_seed_and_strokes_give_the_same_town() {
         (t.stock, feet, t.blueprint.parts.len())
     };
     assert_eq!(play(), play());
+}
+
+fn fences(t: &Settlement) -> usize {
+    let parts = t.blueprint.parts.values();
+    parts.filter(|p| p.voxel == Voxel::Fence).count()
+}
+
+#[test]
+fn villagers_till_and_sow_a_field_and_it_ripens() {
+    let mut t = town();
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    assert_matches_blueprint(&t);
+    assert!(fences(&t) > 0);
+    run(&mut t, 60.0);
+    assert!(t.fields.crops().count() > 80);
+    assert!(t.fields.crops().all(|c| c.growth != Growth::Bare));
+    run(&mut t, 120.0);
+    for crop in t.fields.crops() {
+        assert_eq!(crop.growth, Growth::Ripe);
+        let c = crop.bed.cell;
+        assert!(t.world.get(ivec3(c.x, crop.bed.soil + 1, c.y)).is_crop());
+    }
+}
+
+#[test]
+fn a_path_cuts_a_lane_through_a_field_and_opens_its_fence() {
+    let mut t = town();
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    let before = fences(&t);
+    drag(&mut t, Tool::Path, 1, ivec2(-22, 12), ivec2(-22, -12));
+    finish(&mut t);
+    let fields = t
+        .blueprint
+        .sites
+        .iter()
+        .filter(|s| s.kind == SiteKind::Farm);
+    assert_eq!(fields.count(), 2);
+    assert!(fences(&t) < before);
+    for z in -7..=7 {
+        let c = t.hearth + ivec2(-22, z);
+        assert!(t.world.get(ivec3(c.x, t.world.surface(c), c.y)).is_path());
+    }
+}
+
+#[test]
+fn fields_give_way_to_homes_and_never_replace_them() {
+    let mut t = town();
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    run(&mut t, 90.0);
+    drag(&mut t, Tool::Home, 7, ivec2(-22, 0), ivec2(-22, 0));
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    let home = &homes(&t)[0];
+    assert_eq!(home.cells.len(), 49);
+    for c in &home.cells {
+        assert!(!t.world.get(ivec3(c.x, home.floor + 1, c.y)).is_crop());
+    }
+}
+
+#[test]
+fn erasing_a_field_restores_the_meadow() {
+    let mut t = town();
+    drag(&mut t, Tool::Farm, 11, ivec2(-22, 0), ivec2(-22, 0));
+    run(&mut t, 120.0);
+    drag(&mut t, Tool::Erase, 15, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    for c in voxel_rts::sim::plan::stamp(t.hearth + ivec2(-22, 0), 15) {
+        for y in 5..40 {
+            let p = ivec3(c.x, y, c.y);
+            assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
+        }
+    }
 }

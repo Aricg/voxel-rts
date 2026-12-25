@@ -78,6 +78,20 @@ fn is_small(v: Voxel) -> bool {
     !v.is_solid() && !v.is_air()
 }
 
+/// Width and height of a crop, drawn as one block that is darker at the foot.
+fn crop_size(v: Voxel) -> Option<(f32, f32)> {
+    Some(match v {
+        Voxel::Sprout => (0.34, 0.25),
+        Voxel::WheatGreen => (0.76, 0.6),
+        Voxel::WheatRipe => (0.84, 0.95),
+        Voxel::GreensYoung => (0.5, 0.3),
+        Voxel::Greens => (0.8, 0.45),
+        Voxel::PumpkinVine => (0.7, 0.22),
+        Voxel::Pumpkin => (0.74, 0.6),
+        _ => return None,
+    })
+}
+
 pub fn mesh_chunk(world: &World, chunk: IVec3) -> MeshParts {
     let mut out = MeshParts::default();
     let origin = chunk * CHUNK;
@@ -93,6 +107,12 @@ pub fn mesh_chunk(world: &World, chunk: IVec3) -> MeshParts {
                 }
                 let grain = hash(p.x + p.y * 57, p.z - p.y * 131, 1) - 0.5;
                 let base = linear(v.colour()) * (1.0 + grain * 2.0 * v.grain());
+                if let Some((width, height)) = crop_size(v) {
+                    let height = height * (0.85 + 0.3 * hash(p.x, p.z, 2));
+                    let foot = local.as_vec3() + vec3(0.5, 0.0, 0.5);
+                    plant(&mut out, foot, width, height, base);
+                    continue;
+                }
                 if is_small(v) {
                     let colour = [base.extend(1.0).to_array(); 4];
                     let stalk = [linear([84, 138, 62]).extend(1.0).to_array(); 4];
@@ -133,6 +153,21 @@ pub fn mesh_chunk(world: &World, chunk: IVec3) -> MeshParts {
         }
     }
     out
+}
+
+/// Adds an upright block without an underside, shaded darker towards the ground.
+fn plant(out: &mut MeshParts, foot: Vec3, width: f32, height: f32, colour: Vec3) {
+    let size = vec3(width, height, width);
+    let lo = foot - vec3(width / 2.0, 0.0, width / 2.0);
+    for (n, u, w) in FACES.into_iter().filter(|(n, ..)| n.y >= 0) {
+        let corner = lo + n.max(IVec3::ZERO).as_vec3() * size;
+        let (u, w) = (u.as_vec3() * size, w.as_vec3() * size);
+        let colours = [corner, corner + u, corner + u + w, corner + w].map(|p| {
+            let shade = if p.y > foot.y + 0.01 { 1.0 } else { 0.5 };
+            (colour * shade).extend(1.0).to_array()
+        });
+        out.quad(corner, u, w, colours);
+    }
 }
 
 /// Adds a box from its lowest corner and size.

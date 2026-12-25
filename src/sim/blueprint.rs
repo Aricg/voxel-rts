@@ -7,6 +7,7 @@
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 use bevy::platform::collections::HashMap;
 
+use super::farm::{Bed, CropKind};
 use super::plan::{Cell, Memory, Plan};
 use super::rng::hash;
 use super::voxel::{ROOFS, Voxel};
@@ -35,6 +36,10 @@ pub const MIN_WIDTH: i32 = 5;
 pub const MAX_LEVEL: u8 = 3;
 /// How far a path may stop short of a wall and still get a door or a gap in a fence.
 const DOOR_REACH: i32 = 3;
+/// Fields are a quilt of plots this wide, each with its own crop and direction of rows.
+const PLOT: i32 = 13;
+/// The smallest field that gets a scarecrow.
+const SCARECROW_FIELD: usize = 100;
 
 /// The order in which one site is worked on.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -50,6 +55,7 @@ pub enum Phase {
 pub enum SiteKind {
     Home,
     Yard,
+    Farm,
     Path,
     Garden,
 }
@@ -79,6 +85,8 @@ pub struct Blueprint {
     pub sites: Vec<Site>,
     /// Ground cells inside yards where stock can be piled.
     pub pile_cells: Vec<IVec2>,
+    /// Where crops belong.
+    pub beds: Vec<Bed>,
 }
 
 impl Blueprint {
@@ -93,6 +101,9 @@ impl Blueprint {
         }
         for cells in connected(&plan.cells_of(Cell::Yard).collect::<Vec<_>>()) {
             draft.yard(world, plan, cells, hearth);
+        }
+        for cells in connected(&plan.cells_of(Cell::Farm).collect::<Vec<_>>()) {
+            draft.farm(world, plan, cells);
         }
         for cells in connected(&plan.cells_of(Cell::Path).collect::<Vec<_>>()) {
             draft.path(world, cells);
@@ -239,16 +250,9 @@ impl Blueprint {
         for &c in &cells {
             self.level_column(world, c, floor, Voxel::Packed, site);
             if depth.at(c) == 1 {
-                // Fence the edge, but leave it open towards paths and buildings.
-                let open = (-DOOR_REACH..=DOOR_REACH).any(|x| {
-                    (-DOOR_REACH..=DOOR_REACH)
-                        .any(|z| matches!(plan.get(c + ivec2(x, z)), Cell::Path | Cell::Home))
-                });
-                if !open {
-                    self.put(at(c, floor + 1), Voxel::Fence, site, Phase::Walls);
-                    if (c.x + c.y) % 3 == 0 {
-                        self.put(at(c, floor + 2), Voxel::Fence, site, Phase::Walls);
-                    }
+                // Fence the edge, but leave it open towards whatever people come from.
+                if !is_near(plan, c, &[Cell::Path, Cell::Home, Cell::Farm]) {
+                    self.fence(c, floor, site);
                 }
             } else if depth.at(c) > 2
                 && !near_hearth(c, 3)
@@ -268,6 +272,103 @@ impl Blueprint {
             kind: SiteKind::Yard,
             cells,
             floor,
+            level: 1,
+            doors: Vec::new(),
+        });
+    }
+
+    fn fence(&mut self, c: IVec2, floor: i32, site: usize) {
+        self.put(at(c, floor + 1), Voxel::Fence, site, Phase::Walls);
+        if (c.x + c.y) % 3 == 0 {
+            self.put(at(c, floor + 2), Voxel::Fence, site, Phase::Walls);
+        }
+    }
+
+    /// Fields follow the lie of the land instead of levelling it, so slopes become terraces.
+    fn farm(&mut self, world: &World, plan: &Plan, cells: Vec<IVec2>) {
+        let site = self.sites.len();
+        let depth = Depth::new(&cells);
+        // Strips too thin for a fence are planted right up to the edge.
+        let fenced = cells.iter().any(|c| depth.at(*c) > 2);
+        let is_edge = |c: IVec2| fenced && depth.at(c) == 1;
+
+        let mut fence: Vec<IVec2> = cells.iter().copied().filter(|c| is_edge(*c)).collect();
+        let around = fence.len();
+        fence.retain(|c| !is_near(plan, *c, &[Cell::Path, Cell::Home, Cell::Yard]));
+        if fence.len() == around {
+            // Nothing leads here yet, so leave a gate.
+            let gate = fence
+                .iter()
+                .copied()
+                .filter(|c| SIDES.iter().filter(|s| depth.at(*c + **s) == 0).count() == 1)
+                .min_by(|a, b| hash(a.x, a.y, 17).total_cmp(&hash(b.x, b.y, 17)));
+            fence.retain(|c| Some(*c) != gate);
+        }
+        for c in fence {
+            self.fence(c, world.ground(c), site);
+        }
+
+        let scarecrow = cells
+            .iter()
+            .copied()
+            .filter(|_| cells.len() >= SCARECROW_FIELD)
+            .max_by(|a, b| {
+                let rank = |c: &IVec2| (depth.at(*c), hash(c.x, c.y, 43));
+                rank(a).partial_cmp(&rank(b)).expect("no NaN")
+            });
+        if let Some(c) = scarecrow {
+            let g = world.ground(c);
+            for (offset, voxel) in [
+                (ivec3(0, 1, 0), Voxel::Timber),
+                (ivec3(0, 2, 0), Voxel::Straw),
+                (ivec3(1, 2, 0), Voxel::Timber),
+                (ivec3(-1, 2, 0), Voxel::Timber),
+                (ivec3(0, 3, 0), Voxel::Straw),
+            ] {
+                self.put(at(c, g) + offset, voxel, site, Phase::Details);
+            }
+        }
+
+        for &c in &cells {
+            let soil = world.ground(c);
+            // Plots and rows sit at fixed places on the map, so extending a field or cutting it
+            // in two never moves what is already planted.
+            let plot = c.div_euclid(ivec2(PLOT, PLOT));
+            let inside = c.rem_euclid(ivec2(PLOT, PLOT));
+            let across = if hash(plot.x, plot.y, 37) < 0.5 {
+                inside.x
+            } else {
+                inside.y
+            };
+            let balk = inside.x == 0 || inside.y == 0;
+            let near_scarecrow = scarecrow.is_some_and(|s| s.y == c.y && (s.x - c.x).abs() <= 1);
+            let planted = !is_edge(c) && !balk && across % 3 != 0 && !near_scarecrow;
+            let top = if planted {
+                Voxel::Tilled
+            } else {
+                Voxel::Furrow
+            };
+            self.put(at(c, soil), top, site, Phase::Ground);
+            if planted {
+                let roll = hash(plot.x, plot.y, 39);
+                let kind = if roll < 0.55 {
+                    CropKind::Wheat
+                } else if roll < 0.8 {
+                    CropKind::Greens
+                } else {
+                    CropKind::Pumpkin
+                };
+                self.beds.push(Bed {
+                    cell: c,
+                    soil,
+                    kind,
+                });
+            }
+        }
+        self.sites.push(Site {
+            kind: SiteKind::Farm,
+            floor: world.ground(cells[0]),
+            cells,
             level: 1,
             doors: Vec::new(),
         });
@@ -352,6 +453,15 @@ fn at(c: IVec2, y: i32) -> IVec3 {
     ivec3(c.x, y, c.y)
 }
 
+/// Whether any of these kinds of cell is within a door's reach.
+fn is_near(plan: &Plan, c: IVec2, kinds: &[Cell]) -> bool {
+    let r = -DOOR_REACH..=DOOR_REACH;
+    r.clone().any(|x| {
+        r.clone()
+            .any(|z| kinds.contains(&plan.get(c + ivec2(x, z))))
+    })
+}
+
 fn flower(c: IVec2) -> Voxel {
     match (hash(c.x, c.y, 13) * 3.0) as u32 {
         0 => Voxel::FlowerRed,
@@ -422,7 +532,7 @@ fn find_doors(plan: &Plan, cells: &[IVec2], depth: &Depth) -> Vec<Door> {
             }
             for step in 1..=DOOR_REACH {
                 match plan.get(c + out * step) {
-                    Cell::Path | Cell::Yard => return Some(step),
+                    Cell::Path | Cell::Yard | Cell::Farm => return Some(step),
                     Cell::Home => return None,
                     Cell::Empty => {}
                 }

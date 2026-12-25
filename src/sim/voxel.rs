@@ -25,6 +25,17 @@ pub enum Voxel {
     StackStone,
     Hearth,
     Fire,
+    // Fields
+    Tilled,
+    Furrow,
+    Sprout,
+    WheatGreen,
+    WheatRipe,
+    GreensYoung,
+    Greens,
+    PumpkinVine,
+    Pumpkin,
+    Straw,
     // Buildings
     Foundation,
     StoneWall,
@@ -65,11 +76,21 @@ impl Voxel {
         self == Voxel::Air
     }
 
-    /// Whether the voxel stops a villager. Flowers are walked through.
+    /// Whether the voxel stops a villager. Flowers and crops are walked through.
     pub fn is_solid(self) -> bool {
-        !matches!(
+        !self.is_crop()
+            && !matches!(
+                self,
+                Voxel::Air | Voxel::FlowerRed | Voxel::FlowerYellow | Voxel::FlowerWhite
+            )
+    }
+
+    /// Plants that farmers sow, at any age.
+    pub fn is_crop(self) -> bool {
+        use Voxel::*;
+        matches!(
             self,
-            Voxel::Air | Voxel::FlowerRed | Voxel::FlowerYellow | Voxel::FlowerWhite
+            Sprout | WheatGreen | WheatRipe | GreensYoung | Greens | PumpkinVine | Pumpkin
         )
     }
 
@@ -78,7 +99,16 @@ impl Voxel {
         use Voxel::*;
         matches!(
             self,
-            Water | Fence | StackWood | StackStone | Hearth | Fire | Bush | Barrel | Boulder
+            Water
+                | Fence
+                | StackWood
+                | StackStone
+                | Hearth
+                | Fire
+                | Bush
+                | Barrel
+                | Boulder
+                | Straw
         )
     }
 
@@ -124,6 +154,16 @@ impl Voxel {
             StackStone => [166, 166, 170],
             Hearth => [92, 88, 86],
             Fire => [255, 150, 40],
+            Tilled => [104, 72, 50],
+            Furrow => [132, 96, 66],
+            Sprout => [128, 176, 84],
+            WheatGreen => [150, 178, 84],
+            WheatRipe => [230, 188, 86],
+            GreensYoung => [104, 160, 82],
+            Greens => [120, 184, 104],
+            PumpkinVine => [84, 134, 62],
+            Pumpkin => [230, 126, 44],
+            Straw => [222, 190, 110],
             Foundation => [140, 134, 128],
             StoneWall => [172, 166, 156],
             Floor => [172, 130, 84],
