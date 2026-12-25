@@ -1,5 +1,6 @@
 //! The Bevy app around the settlement.
 
+mod arrows;
 mod brush;
 mod camera;
 mod flames;
@@ -88,6 +89,7 @@ pub fn run() -> AppExit {
             terrain::plugin,
             seasons::plugin,
             people::plugin,
+            arrows::plugin,
             flames::plugin,
             front::plugin,
             brush::plugin,

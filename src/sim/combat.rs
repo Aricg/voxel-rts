@@ -1,4 +1,4 @@
-//! Fighting: soldiers go after anyone from another town on their own side of the front line, and
+//! Fighting hand to hand: soldiers go after anyone from another town on their own side of the front line, and
 //! clear away what the other town has painted near them but not built yet.
 
 use bevy::math::IVec2;
@@ -40,7 +40,7 @@ impl Settlement {
         self.is_haven(team, c) || !self.is_over_the_line(team, c)
     }
 
-    fn is_haven(&self, team: TeamId, c: IVec2) -> bool {
+    pub(super) fn is_haven(&self, team: TeamId, c: IVec2) -> bool {
         (c - self.teams[team].hearth).abs().max_element() <= HAVEN
     }
 
@@ -50,6 +50,7 @@ impl Settlement {
             return;
         }
         self.until_look = SECONDS_BETWEEN_LOOKS;
+        self.shoot();
         self.call_to_arms();
         self.clear_zones();
     }
@@ -61,6 +62,7 @@ impl Settlement {
             && v.activity != Activity::Flee
             && !self.is_over_the_line(team, v.cell())
             && !self.is_safe(v.team, v.cell())
+            && !self.is_on_wall(v)
     }
 
     /// Sends the nearest soldiers after each intruder, and calls off those whose enemy got away.
@@ -96,6 +98,8 @@ impl Settlement {
                             // Those on a wall across the line defend only that, and nobody else
                             // crosses the line to help them.
                             && self.is_across(team, v.cell()) == across
+                            // Whoever can shoot them stays up on the wall.
+                            && !(Self::is_in_range(v.cell(), at) && self.is_on_wall(v))
                             && (!across || (v.cell() - at).abs().max_element() <= CLEARS)
                     });
                     let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
@@ -130,12 +134,17 @@ impl Settlement {
         if !self.villagers[i].work_at(at, SECONDS_PER_BLOW) {
             return;
         }
-        if self.rng.chance(DEADLY) {
-            self.dying.push(enemy);
-        } else {
-            self.flee(e);
-        }
+        self.hit(e);
         self.villagers[i].drop_everything();
+    }
+
+    /// Kills someone or sends them running.
+    pub(super) fn hit(&mut self, i: usize) {
+        if self.rng.chance(DEADLY) {
+            self.dying.push(self.villagers[i].id);
+        } else {
+            self.flee(i);
+        }
     }
 
     fn flee(&mut self, i: usize) {
@@ -267,7 +276,7 @@ impl Settlement {
     }
 
     /// Where someone is in the list of villagers, which is in order of their ids.
-    fn index_of(&self, id: u32) -> Option<usize> {
+    pub(super) fn index_of(&self, id: u32) -> Option<usize> {
         self.villagers.binary_search_by_key(&id, |v| v.id).ok()
     }
 

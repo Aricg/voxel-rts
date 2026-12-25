@@ -90,14 +90,18 @@ back returns them to work. Someone who is building, farming or carrying a load f
 The share also holds as the town grows. If every wall is lost, soldiers go back to work until one
 stands again.
 
-Soldiers first man every finished wall of yours across the front line, then the walls nearest the line
-on your own side. When the line moves, they move to whichever walls are nearest then. Those who do not
-fit patrol along the foot of the walls on your own side. Soldiers do not gather, build or farm, but
+Soldiers first man every finished wall of yours across the front line, then the walls on your own side,
+the nearest to the line first. When the line moves, they move with it. Only when every wall is full do
+the rest patrol along the foot of the walls on your own side. Soldiers do not gather, build or farm, but
 still run for water when there is a fire.
 
 Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
-soldiers may attack them. Up on the wall they are on your ground, so nobody may.
+soldiers may attack them.
+
+On top of a wall nobody can hit a soldier, not even with an arrow. From there they shoot at anyone from
+the other town within 16 voxels, on either side of the front line, once every two and a half seconds.
+An arrow kills or sends running with the same odds as a spear.
 
 The two nearest soldiers go after each intruder. A blow either kills or sends the victim running home,
 with even odds. Whoever runs drops their load and is let go. Someone else takes over the work of the
@@ -195,6 +199,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
+| `src/sim/arrows.rs` | Whom soldiers on walls shoot at, and arrows in the air |
 | `src/sim/combat.rs` | Whom soldiers attack, and which plans they erase |
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |

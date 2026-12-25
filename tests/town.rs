@@ -1165,3 +1165,60 @@ fn soldiers_man_a_wall_across_the_front_line() {
     let back = |v: &voxel_rts::sim::Villager| front.side(v.cell()) == Some(PLAYER);
     assert!(t.people(PLAYER).filter(|v| v.soldier).all(back));
 }
+
+#[test]
+fn soldiers_fill_the_walls_before_anyone_patrols_below() {
+    let mut t = garrison();
+    // The wall towards the rival is too short for everyone, and this one is much further back.
+    drag(&mut t, Tool::Wall, 3, ivec2(-20, -12), ivec2(-20, 12));
+    t.teams[PLAYER].soldier_share = 0;
+    for _ in 0..600 {
+        run(&mut t, 1.0);
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+    }
+    let room = t.teams[PLAYER].posts.len();
+    assert!(room >= t.population(PLAYER), "room for {room}");
+    t.teams[PLAYER].soldier_share = 100;
+    run(&mut t, 60.0);
+    assert!(t.people(PLAYER).all(|v| t.is_on_wall(v)));
+}
+
+#[test]
+fn soldiers_on_a_wall_shoot_and_cannot_be_hit() {
+    let mut t = garrison();
+    let post = t.teams[PLAYER].posts[0].at;
+    let guard = t.people(PLAYER).find(|v| v.post == Some(post)).unwrap().id;
+    let (mut shots, mut hits) = (0, 0);
+    for _ in 0..8 {
+        // An enemy soldier turns up below the wall and stays there.
+        let ready = |v: &voxel_rts::sim::Villager| v.team == RIVAL && v.activity != Activity::Flee;
+        let i = t.villagers.iter().position(ready).unwrap();
+        let id = t.villagers[i].id;
+        let below = post + ivec2(8, 0);
+        let spot = vec3(
+            below.x as f32 + 0.5,
+            t.world.surface(below) as f32 + 1.0,
+            below.y as f32 + 0.5,
+        );
+        for _ in 0..(10.0 / STEP) as u32 {
+            let Some(i) = t.villagers.iter().position(|v| v.id == id) else {
+                hits += 1;
+                break;
+            };
+            if t.villagers[i].activity == Activity::Flee {
+                hits += 1;
+                break;
+            }
+            t.villagers[i].pos = spot;
+            t.tick();
+            shots += usize::from(t.arrows(0.0).count() > 0);
+            assert!(t.is_on_wall(t.villager(guard).unwrap()), "left the wall");
+        }
+        run(&mut t, 10.0);
+    }
+    assert!(shots > 0);
+    assert_eq!(hits, 8);
+    assert_eq!(t.teams[PLAYER].lost, 0);
+}

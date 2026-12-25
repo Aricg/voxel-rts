@@ -4,6 +4,7 @@
 //! [`Settlement::tick`] advances the game by a fixed step and has no knowledge of the screen, so
 //! tests can run hours of play in seconds.
 
+mod arrows;
 pub mod blueprint;
 mod combat;
 pub mod farm;
@@ -26,6 +27,7 @@ use std::collections::VecDeque;
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 use bevy::platform::collections::{HashMap, HashSet};
 
+use arrows::Arrow;
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
 use farm::Fields;
 use fire::Fires;
@@ -188,6 +190,7 @@ pub struct Settlement {
     next_id: u32,
     /// Who was killed during this step.
     dying: Vec<u32>,
+    arrows: Vec<Arrow>,
     /// Who went away because the cap was lowered.
     departed: HashSet<u32>,
     router: Router,
@@ -233,6 +236,7 @@ impl Settlement {
             until_look: 0.0,
             next_id: 0,
             dying: Vec::new(),
+            arrows: Vec::new(),
             departed: HashSet::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
@@ -299,6 +303,7 @@ impl Settlement {
         for i in 0..self.villagers.len() {
             self.tick_villager(i);
         }
+        self.tick_arrows();
         self.bury();
         self.show_stock();
         self.tick_fires();

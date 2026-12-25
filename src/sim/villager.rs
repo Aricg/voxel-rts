@@ -71,6 +71,8 @@ pub struct Villager {
     pub guest: bool,
     /// The spot on a wall that a soldier has claimed.
     pub post: Option<IVec2>,
+    /// When a soldier on a wall may shoot again.
+    pub(super) next_shot: f32,
     /// Middle of the soles, in voxel units.
     pub pos: Vec3,
     pub previous: Vec3,
@@ -109,6 +111,7 @@ impl Villager {
             soldier: false,
             guest: false,
             post: None,
+            next_shot: 0.0,
             pos,
             previous: pos,
             facing: Vec2::Y,

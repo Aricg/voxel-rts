@@ -1,5 +1,5 @@
 //! Soldiers: how many a town keeps, who serves, and which walls they stand on. What they do to
-//! intruders is in `combat`.
+//! intruders is in `combat` and `arrows`.
 
 use bevy::math::IVec2;
 use bevy::platform::collections::HashSet;
@@ -10,8 +10,8 @@ use super::villager::Activity;
 use super::world::WalkKind;
 use super::{STEP, Settlement, TeamId};
 
-/// Soldiers gather on the walls that are at most this much further from the front line than the
-/// nearest one.
+/// Soldiers who find no room on any wall patrol below those that are at most this much further from
+/// the front line than the nearest one.
 const NEARBY: f32 = 12.0;
 /// Room between two soldiers on a wall.
 const APART: i32 = 3;
@@ -143,7 +143,7 @@ impl Settlement {
     }
 
     /// Spots on top of finished walls, the first to be filled first: every wall across the front
-    /// line, then those nearest to it on the team's own side. With no rival there is no line, and
+    /// line, then those on the team's own side, the nearest to it first. With no rival there is no line, and
     /// every wall is as good as another.
     fn find_posts(&self, team: TeamId, line: &[IVec2]) -> Vec<Post> {
         let old: HashSet<IVec2> = self.teams[team].posts.iter().map(|p| p.at).collect();
@@ -171,9 +171,6 @@ impl Settlement {
             let watch = nearest.copied().unwrap_or(c * 2 - self.teams[team].hearth);
             spots.push((far, old.contains(&c), c, watch));
         }
-        let closest = spots.iter().map(|s| s.0).filter(|far| *far >= 0.0);
-        let closest = closest.fold(f32::INFINITY, f32::min);
-        spots.retain(|s| s.0 <= closest + NEARBY);
         // Posts that exist already go first, so nobody shuffles about each time the line twitches.
         spots.sort_by(|a, b| {
             let cell = |c: IVec2| (c.y, c.x);
@@ -216,8 +213,8 @@ impl Settlement {
             })
     }
 
-    /// Stands on a wall across the front line or the one nearest to it. If those are full, walks
-    /// along the foot of the ones on the town's own side.
+    /// Stands on a wall across the front line, or on the nearest to it with room. If every wall is
+    /// full, walks along the foot of those on the town's own side.
     pub(super) fn guard(&mut self, i: usize) {
         let v = &self.villagers[i];
         let (team, me, mine) = (v.team, v.cell(), v.post);
@@ -246,7 +243,9 @@ impl Settlement {
             return;
         }
         let posts = self.teams[team].posts.iter().copied();
-        let beats: Vec<Post> = posts.filter(|p| !p.is_across()).collect();
+        let mut beats: Vec<Post> = posts.filter(|p| !p.is_across()).collect();
+        let nearest = beats.first().map_or(0.0, |p| p.from_line);
+        beats.retain(|p| p.from_line <= nearest + NEARBY);
         if beats.is_empty() {
             // Nobody hangs about below a wall among the enemy.
             let refuge = self.refuge(i);
