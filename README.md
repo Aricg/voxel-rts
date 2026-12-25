@@ -53,18 +53,21 @@ what it cost, also when you erase it. Burnt parts and crops are lost.
 
 ## What the town needs
 
-The panel in the top left sets what your town has against what it needs, and turns orange where it
+The panel in the top left shows what your town has out of what it needs. A line turns orange where it
 falls short.
 
-- **Villagers**: how many you have, and how many more your homes have room for. A home counts once
-  most of it stands.
-- **Working**: how many of your workers have something to do, and how many are idle. Soldiers are
-  not counted. It turns orange when people are idle although there is still something to build.
-- **Wood and stone**: what is in the yards, and what it takes to finish everything still to be built.
-  Town walls add 8 to each, because wall builders always leave that much for homes. Material that
-  builders have already taken out is not counted.
-- **Food**: what is in the yards, and how much must be there before anyone new joins. That is a
-  little over a season's worth for everyone past the first twelve, who find their own.
+- **Villagers 14/20**: people, and how many your homes have room for. A home counts once most of it
+  stands.
+- **Working 12/14**: workers with something to do, out of all of them. Soldiers are not counted. It
+  turns orange when people are idle although there is still something to build.
+- **Wood 75/118** and **Stone 58/64**: what is in the yards, and what it takes to finish everything
+  still to be built. Town walls add 8 to each, because wall builders always leave that much for
+  homes. Material that builders have already taken out is not counted.
+- **Food 40/3 +6**: what is in the yards, how much must be there before anyone new joins, and how
+  many more people will move in with the food and homes there are now. The first twelve people find
+  their own food, and everyone after that needs a little over a season's worth in store.
+
+When wood or stone runs low, people fetch it before they clear trees and boulders off building sites.
 
 ## Soldiers
 

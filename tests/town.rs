@@ -538,6 +538,24 @@ fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
 }
 
 #[test]
+fn as_many_newcomers_join_as_the_food_and_homes_allow() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 15, ivec2(-24, 0), ivec2(-24, 0));
+    drag(&mut t, Tool::Home, 15, ivec2(24, 0), ivec2(24, 0));
+    finish(&mut t);
+    let beds = t.beds(PLAYER);
+    assert!(beds > 14, "only {beds} beds");
+    t.teams[PLAYER].stock.food = 400;
+    assert_eq!(t.population(PLAYER) + t.newcomers_expected(PLAYER), beds);
+    t.villagers.truncate(6);
+    t.teams[PLAYER].stock.food = 2;
+    assert_eq!(t.newcomers_expected(PLAYER), 8);
+    run(&mut t, 90.0);
+    assert_eq!(t.population(PLAYER), 14);
+    assert_eq!(t.newcomers_expected(PLAYER), 0);
+}
+
+#[test]
 fn people_with_nothing_to_do_count_as_idle_until_there_is_work() {
     let mut t = town();
     // Full yards, so nobody goes out to gather.

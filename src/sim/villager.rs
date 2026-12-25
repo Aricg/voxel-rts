@@ -19,6 +19,8 @@ const SECONDS_PER_VOXEL: f32 = 0.09;
 const LOAD: u32 = 5;
 /// Stock that wall builders leave for homes.
 pub(super) const KEPT_FROM_WALLS: u32 = 8;
+/// Below this much of a material that building needs, people fetch it before anything else.
+const LOW_STOCK: u32 = 20;
 /// Large sites have room for more builders at once.
 const FEWEST_BUILDERS: usize = 4;
 const CELLS_PER_BUILDER: usize = 30;
@@ -483,7 +485,17 @@ impl Settlement {
         }
     }
 
-    /// Claims a load from a tree or boulder: whatever is in the way first, then what is scarce.
+    /// The material that building is about to run out of, if there is one.
+    fn running_out(&self, team: TeamId) -> Option<Material> {
+        let (stock, need) = (self.teams[team].stock, self.needed(team));
+        [Material::Wood, Material::Stone]
+            .into_iter()
+            .filter(|m| stock.of(*m) < need.of(*m).min(LOW_STOCK))
+            .min_by_key(|m| stock.of(*m))
+    }
+
+    /// Claims a load from a tree or boulder: what building is about to run out of first, then
+    /// whatever is in the way, then what the yards have room for.
     fn take_deposit(&mut self, i: usize) -> bool {
         let me = self.villagers[i].cell();
         let team = self.villagers[i].team;
@@ -498,7 +510,25 @@ impl Settlement {
             d.loads > d.claimed
         };
         let distance = |id: &usize| (self.world.deposits[*id].cell - me).length_squared();
-        let mut pick = in_the_way.iter().copied().filter(free).min_by_key(distance);
+        let nearest = |m: Material| {
+            (0..self.world.deposits.len())
+                .filter(free)
+                .filter(|id| self.world.deposits[*id].material == m)
+                .min_by_key(distance)
+        };
+        let blocking = |m: Option<Material>| {
+            in_the_way
+                .iter()
+                .copied()
+                .filter(free)
+                .filter(|id| m.is_none_or(|m| self.world.deposits[*id].material == m))
+                .min_by_key(distance)
+        };
+        // If it can be had by clearing a building site, so much the better.
+        let mut pick = self
+            .running_out(team)
+            .and_then(|m| blocking(Some(m)).or_else(|| nearest(m)))
+            .or_else(|| blocking(None));
         if pick.is_none() {
             // Stone is needed far less often than wood.
             let Stock { wood, stone, .. } = self.teams[team].stock;
@@ -509,13 +539,7 @@ impl Settlement {
                 (false, true) => Some(Material::Stone),
                 (false, false) => None,
             };
-            let of = |m: Material| {
-                (0..self.world.deposits.len())
-                    .filter(free)
-                    .filter(|id| self.world.deposits[*id].material == m)
-                    .min_by_key(distance)
-            };
-            pick = wanted.and_then(|m| of(m).or_else(|| of(Material::Wood)));
+            pick = wanted.and_then(|m| nearest(m).or_else(|| nearest(Material::Wood)));
         }
         let Some(id) = pick else { return false };
         self.world.deposits[id].claimed += 1;

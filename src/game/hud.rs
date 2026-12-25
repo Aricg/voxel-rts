@@ -10,9 +10,8 @@ use bevy::ui_widgets::{
 
 use super::brush::{Brush, colour};
 use super::{Clock, Town};
-use crate::sim::farm::FORAGERS;
 use crate::sim::plan::Tool;
-use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};
+use crate::sim::{PLAYER, RIVAL, Settlement, Stock, TeamId};
 
 const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
 const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
@@ -52,13 +51,6 @@ const SUPPLIES: [(Supply, &str); 5] = [
     (Supply::Stone, "Stone"),
     (Supply::Food, "Food"),
 ];
-
-/// Which part of a supply line a text is.
-#[derive(Component)]
-enum Column {
-    Amount,
-    Need,
-}
 
 #[derive(Component)]
 struct Settings;
@@ -211,15 +203,14 @@ fn setup(mut commands: Commands) {
         });
 }
 
-/// Fixed widths keep the lines aligned while the numbers change.
+/// A fixed width for the name keeps the numbers aligned.
 fn supply_line(row: &mut ChildSpawnerCommands, supply: Supply, name: &str) {
-    let wide = |width: f32| Node {
-        width: px(width),
+    let left = Node {
+        width: px(100),
         ..default()
     };
-    row.spawn((label(name, 15.0, QUIET), wide(100.0)));
-    row.spawn((supply, Column::Amount, label("", 17.0, TEXT), wide(50.0)));
-    row.spawn((supply, Column::Need, label("", 14.0, QUIET)));
+    row.spawn((label(name, 15.0, QUIET), left));
+    row.spawn((supply, label("", 17.0, TEXT)));
 }
 
 /// Workers at one end, soldiers at the other, and a handle to share people out between them.
@@ -387,56 +378,36 @@ fn summary(t: &Settlement, team: TeamId) -> String {
     )
 }
 
-/// What the player's town has of something, what it needs, and whether that is too little.
-fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (usize, String, bool) {
+/// What the player's town has of something out of what it needs, and whether that is too little.
+fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (String, bool) {
     let stock = t.teams[PLAYER].stock;
-    let (have, need, purpose) = match supply {
+    let pair = |have: u32, need: u32| (format!("{have}/{need}"), have < need);
+    match supply {
         Supply::Villagers => {
-            let people = t.population(PLAYER);
-            let line = match t.beds(PLAYER).saturating_sub(people) {
-                0 if people >= MAX_VILLAGERS => "the most a town can have".into(),
-                0 => "homes are full".into(),
-                n => format!("room for {n} more"),
-            };
-            return (people, line, false);
+            let line = format!("{}/{}", t.population(PLAYER), t.beds(PLAYER));
+            (line, false)
         }
         Supply::Working => {
-            let idle = t.idle(PLAYER);
+            let (workers, idle) = (t.workers(PLAYER), t.idle(PLAYER));
             // Idle hands only matter while there is something left to build.
             let stuck = idle > 0 && t.work_left_for(PLAYER) > 0;
-            let line = match idle {
-                0 => "nobody idle".into(),
-                n if stuck => format!("{n} idle with building left to do"),
-                n => format!("{n} idle"),
-            };
-            return (t.workers(PLAYER) - idle, line, stuck);
+            (format!("{}/{workers}", workers - idle), stuck)
         }
-        Supply::Wood => (stock.wood, need.wood, "to finish building"),
-        Supply::Stone => (stock.stone, need.stone, "to finish building"),
-        Supply::Food => (stock.food, need.food, "for newcomers to join"),
-    };
-    let short = need.saturating_sub(have);
-    let line = match (supply, need) {
-        (Supply::Food, _) if t.is_hungry(PLAYER) => format!("hungry, {need} needed {purpose}"),
-        (Supply::Food, 0) => format!("the first {FORAGERS} people find their own"),
-        (_, 0) => "none needed for building".into(),
-        _ if short > 0 => format!("{need} needed {purpose}, {short} short"),
-        _ => format!("{need} needed {purpose}"),
-    };
-    (have as usize, line, short > 0)
+        Supply::Wood => pair(stock.wood, need.wood),
+        Supply::Stone => pair(stock.stone, need.stone),
+        Supply::Food => {
+            let (line, short) = pair(stock.food, need.food);
+            (format!("{line}  +{}", t.newcomers_expected(PLAYER)), short)
+        }
+    }
 }
 
-fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &Column, &mut Text, &mut TextColor)>) {
+fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &mut Text, &mut TextColor)>) {
     let need = town.0.needed(PLAYER);
-    let states = SUPPLIES.map(|(supply, _)| supply_state(&town.0, need, supply));
-    for (supply, column, mut text, mut ink) in &mut texts {
-        let (have, need, short) = &states[*supply as usize];
-        let (line, usual) = match column {
-            Column::Amount => (have.to_string(), TEXT),
-            Column::Need => (need.clone(), QUIET),
-        };
+    for (supply, mut text, mut ink) in &mut texts {
+        let (line, short) = supply_state(&town.0, need, *supply);
         text.set_if_neq(Text(line));
-        ink.set_if_neq(TextColor(if *short { SHORT } else { usual }));
+        ink.set_if_neq(TextColor(if short { SHORT } else { TEXT }));
     }
 }
 

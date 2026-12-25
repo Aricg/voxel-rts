@@ -6,6 +6,7 @@
 use bevy::math::{IVec2, ivec2};
 
 use super::blueprint::{MAX_LEVEL, SIDES, SiteKind, at};
+use super::farm::FORAGERS;
 use super::plan::{Cell, Tool, stamp, stroke};
 use super::world::cell_index;
 use super::{MAX_VILLAGERS, STEP, Settlement, TeamId, Villager};
@@ -70,6 +71,14 @@ impl Settlement {
                 return;
             }
         }
+    }
+
+    /// How many more people will join with the food and homes there are now, one after another.
+    pub fn newcomers_expected(&self, team: TeamId) -> usize {
+        let people = self.population(team);
+        // The first to need stored food may join even when there is none.
+        let fed = FORAGERS + (self.teams[team].stock.food as usize).max(1);
+        self.beds(team).min(fed).saturating_sub(people)
     }
 
     /// Whether everyone who can live here already does.
