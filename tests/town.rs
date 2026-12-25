@@ -456,6 +456,29 @@ fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
     assert_eq!(t.villagers.len(), people);
 }
 
+#[test]
+fn the_wood_and_stone_a_town_needs_are_what_its_builders_use() {
+    let mut t = town();
+    // Nobody can gather, so the stores only go down.
+    for d in &mut t.world.deposits {
+        d.claimed = 1000;
+    }
+    drag(&mut t, Tool::Home, 9, ivec2(-14, 0), ivec2(-14, 0));
+    drag(&mut t, Tool::Wall, 3, ivec2(14, -5), ivec2(14, 5));
+    t.teams[PLAYER].stock.wood = 0;
+    t.teams[PLAYER].stock.stone = 0;
+    run(&mut t, 0.2);
+    let need = t.needed(PLAYER);
+    assert!(need.wood > 0 && need.stone > 8, "{need:?}");
+    t.teams[PLAYER].stock.wood = need.wood;
+    t.teams[PLAYER].stock.stone = need.stone;
+    finish(&mut t);
+    let left = t.teams[PLAYER].stock;
+    // Wall builders use both, and always leave eight units of each for homes.
+    assert_eq!((left.wood, left.stone), (8, 8));
+    assert_eq!(t.needed(PLAYER).stone, 0);
+}
+
 /// Runs until every fire is out.
 fn burn_out(t: &mut Settlement) {
     for _ in 0..300 {

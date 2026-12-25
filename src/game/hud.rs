@@ -10,14 +10,16 @@ use bevy::ui_widgets::{
 
 use super::brush::{Brush, colour};
 use super::{Clock, Town};
+use crate::sim::farm::FORAGERS;
 use crate::sim::plan::Tool;
-use crate::sim::{PLAYER, RIVAL, Settlement, TeamId};
+use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};
 
 const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
 const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
 const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
 const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
+const SHORT: Color = Color::srgb(1.0, 0.70, 0.32);
 const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
 
 const TOOLS: [(Tool, &str, KeyCode); 7] = [
@@ -33,8 +35,28 @@ const TOOLS: [(Tool, &str, KeyCode); 7] = [
 #[derive(Component)]
 struct ToolButton(Tool);
 
+/// A line of the panel that sets what the town has against what it needs.
+#[derive(Component, Clone, Copy)]
+enum Supply {
+    Villagers,
+    Wood,
+    Stone,
+    Food,
+}
+
+const SUPPLIES: [(Supply, &str); 4] = [
+    (Supply::Villagers, "Villagers"),
+    (Supply::Wood, "Wood"),
+    (Supply::Stone, "Stone"),
+    (Supply::Food, "Food"),
+];
+
+/// Which part of a supply line a text is.
 #[derive(Component)]
-struct Numbers;
+enum Column {
+    Amount,
+    Need,
+}
 
 #[derive(Component)]
 struct Settings;
@@ -53,8 +75,16 @@ enum Job {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup)
-        .add_systems(Update, (shortcuts, highlight, show_numbers, show_jobs));
+    app.add_systems(Startup, setup).add_systems(
+        Update,
+        (
+            shortcuts,
+            highlight,
+            show_supplies,
+            show_settings,
+            show_jobs,
+        ),
+    );
 }
 
 fn label(text: &str, size: f32, colour: Color) -> impl Bundle {
@@ -92,7 +122,13 @@ fn setup(mut commands: Commands) {
             ..default()
         }))
         .with_children(|p| {
-            p.spawn((Numbers, label("", 17.0, TEXT)));
+            for (supply, name) in SUPPLIES {
+                p.spawn(Node {
+                    align_items: AlignItems::Baseline,
+                    ..default()
+                })
+                .with_children(|row| supply_line(row, supply, name));
+            }
             p.spawn((Settings, label("", 13.0, QUIET)));
             p.spawn(Node {
                 margin: UiRect::top(px(6)),
@@ -171,6 +207,17 @@ fn setup(mut commands: Commands) {
                 }
             });
         });
+}
+
+/// Fixed widths keep the lines aligned while the numbers change.
+fn supply_line(row: &mut ChildSpawnerCommands, supply: Supply, name: &str) {
+    let wide = |width: f32| Node {
+        width: px(width),
+        ..default()
+    };
+    row.spawn((label(name, 15.0, QUIET), wide(100.0)));
+    row.spawn((supply, Column::Amount, label("", 17.0, TEXT), wide(50.0)));
+    row.spawn((supply, Column::Need, label("", 14.0, QUIET)));
 }
 
 /// Workers at one end, soldiers at the other, and a handle to share people out between them.
@@ -325,16 +372,12 @@ fn show_jobs(
     }
 }
 
-/// One team's people, homes and stores.
+/// The rival's people and stores in one line.
 fn summary(t: &Settlement, team: TeamId) -> String {
-    let homes = match t.homes_of(team).count() {
-        1 => "1 home".to_string(),
-        n => format!("{n} homes"),
-    };
     let hungry = if t.is_hungry(team) { " (hungry)" } else { "" };
     let stock = t.teams[team].stock;
     format!(
-        "{} villagers   {homes}   {} wood   {} stone   {} food{hungry}",
+        "{} villagers   {} wood   {} stone   {} food{hungry}",
         t.population(team),
         stock.wood,
         stock.stone,
@@ -342,18 +385,55 @@ fn summary(t: &Settlement, team: TeamId) -> String {
     )
 }
 
-fn show_numbers(
+/// What the player's town has of something, what it needs, and whether that is too little.
+fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (usize, String, bool) {
+    let stock = t.teams[PLAYER].stock;
+    let (have, need, purpose) = match supply {
+        Supply::Villagers => {
+            let people = t.population(PLAYER);
+            let line = match t.beds(PLAYER).saturating_sub(people) {
+                0 if people >= MAX_VILLAGERS => "the most a town can have".into(),
+                0 => "homes are full".into(),
+                n => format!("room for {n} more"),
+            };
+            return (people, line, false);
+        }
+        Supply::Wood => (stock.wood, need.wood, "to finish building"),
+        Supply::Stone => (stock.stone, need.stone, "to finish building"),
+        Supply::Food => (stock.food, need.food, "for newcomers to join"),
+    };
+    let short = need.saturating_sub(have);
+    let line = match (supply, need) {
+        (Supply::Food, _) if t.is_hungry(PLAYER) => format!("hungry, {need} needed {purpose}"),
+        (Supply::Food, 0) => format!("the first {FORAGERS} people find their own"),
+        (_, 0) => "none needed for building".into(),
+        _ if short > 0 => format!("{need} needed {purpose}, {short} short"),
+        _ => format!("{need} needed {purpose}"),
+    };
+    (have as usize, line, short > 0)
+}
+
+fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &Column, &mut Text, &mut TextColor)>) {
+    let need = town.0.needed(PLAYER);
+    let states = SUPPLIES.map(|(supply, _)| supply_state(&town.0, need, supply));
+    for (supply, column, mut text, mut ink) in &mut texts {
+        let (have, need, short) = &states[*supply as usize];
+        let (line, usual) = match column {
+            Column::Amount => (have.to_string(), TEXT),
+            Column::Need => (need.clone(), QUIET),
+        };
+        text.set_if_neq(Text(line));
+        ink.set_if_neq(TextColor(if *short { SHORT } else { usual }));
+    }
+}
+
+fn show_settings(
     town: Res<Town>,
     clock: Res<Clock>,
     brush: Res<Brush>,
-    mut numbers: Single<&mut Text, (With<Numbers>, Without<Settings>)>,
-    mut settings: Single<&mut Text, (With<Settings>, Without<Numbers>)>,
+    mut settings: Single<&mut Text, With<Settings>>,
 ) {
     let t = &town.0;
-    let line = summary(t, PLAYER);
-    if numbers.0 != line {
-        numbers.0 = line;
-    }
     let speed = if clock.paused {
         "Paused".into()
     } else {

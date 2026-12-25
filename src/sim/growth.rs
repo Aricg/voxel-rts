@@ -32,8 +32,7 @@ impl Settlement {
         if self.teams[team].until_newcomer <= 0.0 {
             self.teams[team].until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
             // Nobody moves to a town that could not feed them.
-            let mouths = self.mouths(team);
-            let fed = mouths < self.teams[team].stock.food as usize || mouths == 0;
+            let fed = self.teams[team].stock.food >= self.food_for_newcomers(team);
             if fed && self.population(team) < self.beds(team) {
                 self.welcome_newcomer(team);
             }

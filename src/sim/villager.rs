@@ -18,7 +18,7 @@ const SECONDS_PER_VOXEL: f32 = 0.09;
 /// Units of stock in one harvested load.
 const LOAD: u32 = 5;
 /// Stock that wall builders leave for homes.
-const KEPT_FROM_WALLS: u32 = 8;
+pub(super) const KEPT_FROM_WALLS: u32 = 8;
 /// Large sites have room for more builders at once.
 const FEWEST_BUILDERS: usize = 4;
 const CELLS_PER_BUILDER: usize = 30;
@@ -369,8 +369,7 @@ impl Settlement {
         let first = self.work[w].edits[0];
         let material = first.voxel.material();
         let mut edits = VecDeque::new();
-        // Rough stone goes further than carpentry.
-        let load = VOXELS_PER_LOAD * if self.is_wall(w) { 2 } else { 1 };
+        let load = self.voxels_per_load(w);
         while edits.len() < load {
             match self.work[w].edits.front() {
                 Some(e) if e.voxel.material() == material => {
@@ -393,7 +392,13 @@ impl Settlement {
         true
     }
 
-    fn is_wall(&self, w: usize) -> bool {
+    /// How many voxels of a site one unit of material makes.
+    pub(super) fn voxels_per_load(&self, w: usize) -> usize {
+        // Rough stone goes further than carpentry.
+        VOXELS_PER_LOAD * if self.is_wall(w) { 2 } else { 1 }
+    }
+
+    pub(super) fn is_wall(&self, w: usize) -> bool {
         let site = self.blueprint.sites.get(w);
         site.is_some_and(|s| s.kind == SiteKind::Wall)
     }

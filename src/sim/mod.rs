@@ -290,6 +290,44 @@ impl Settlement {
         held + work.map(|w| w.edits.len()).sum::<usize>()
     }
 
+    /// What a team's stores must hold to finish everything it still has to build, and for newcomers
+    /// to join. Material that builders already took out is not counted.
+    pub fn needed(&self, team: TeamId) -> Stock {
+        let mut need = Stock::default();
+        let mut walls = Stock::default();
+        for (w, work) in self.work.iter().enumerate() {
+            if work.team != team {
+                continue;
+            }
+            let of = if self.is_wall(w) {
+                &mut walls
+            } else {
+                &mut need
+            };
+            // Builders take one unit for each run of voxels of the same material.
+            let load = self.voxels_per_load(w);
+            let (mut material, mut run) = (None, 0);
+            for e in &work.edits {
+                let next = e.voxel.material();
+                if next == material && run < load {
+                    run += 1;
+                    continue;
+                }
+                (material, run) = (next, 1);
+                if let Some(m) = material {
+                    *of.of_mut(m) += 1;
+                }
+            }
+        }
+        for m in [Material::Wood, Material::Stone] {
+            if walls.of(m) > 0 {
+                *need.of_mut(m) += walls.of(m) + villager::KEPT_FROM_WALLS;
+            }
+        }
+        need.food = self.food_for_newcomers(team);
+        need
+    }
+
     pub fn people(&self, team: TeamId) -> impl Iterator<Item = &Villager> {
         self.villagers.iter().filter(move |v| v.team == team)
     }

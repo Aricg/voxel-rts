@@ -275,6 +275,15 @@ impl Settlement {
         self.population(team).saturating_sub(FORAGERS)
     }
 
+    /// Food a town must have stored before anyone new joins it: over a season's worth for everyone
+    /// who eats from the stores.
+    pub fn food_for_newcomers(&self, team: TeamId) -> u32 {
+        match self.mouths(team) as u32 {
+            0 => 0,
+            n => n + 1,
+        }
+    }
+
     /// Hungry towns attract nobody, and their people drag their feet.
     pub fn is_hungry(&self, team: TeamId) -> bool {
         self.mouths(team) > 0 && self.teams[team].stock.food == 0

@@ -42,6 +42,19 @@ The map is 512 by 512 voxels. The two towns start 256 voxels apart with the lake
 land is gentle for about 90 voxels around each town and slowly turns to hills further out. Zoom all
 the way out to see nearly the whole map at once.
 
+## What the town needs
+
+The panel in the top left sets what your town has against what it needs, and turns orange where it
+falls short.
+
+- **Villagers**: how many you have, and how many more your homes have room for. A home counts once
+  most of it stands.
+- **Wood and stone**: what is in the yards, and what it takes to finish everything still to be built.
+  Town walls add 8 to each, because wall builders always leave that much for homes. Material that
+  builders have already taken out is not counted.
+- **Food**: what is in the yards, and how much must be there before anyone new joins. That is a
+  little over a season's worth for everyone past the first twelve, who find their own.
+
 ## Soldiers
 
 The slider is greyed out until your people have finished their first stretch of wall. It starts at
