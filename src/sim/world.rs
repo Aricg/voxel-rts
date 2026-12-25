@@ -2,7 +2,9 @@
 
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 
+use super::climb::WALL;
 use super::rng::{Rng, fbm, hash};
+use super::route::STEPS;
 use super::voxel::{Material, Voxel};
 
 /// World size in voxels. X and Z are the ground, Y is up.
@@ -66,6 +68,8 @@ pub struct World {
     /// Y of the natural ground, before anyone dug or built.
     ground: Vec<u8>,
     walk: Vec<Walk>,
+    /// How walls can be climbed. See [`super::climb`].
+    pub(super) climbs: Vec<u16>,
     pub deposits: Vec<Deposit>,
     dirty: Vec<bool>,
 }
@@ -100,6 +104,7 @@ impl World {
             voxels: vec![Voxel::Air; (SIZE.x * SIZE.y * SIZE.z) as usize],
             ground,
             walk: vec![Walk::default(); CELLS],
+            climbs: vec![0; CELLS],
             deposits: Vec::new(),
             dirty: vec![true; (chunks.x * chunks.y * chunks.z) as usize],
         };
@@ -218,6 +223,23 @@ impl World {
         } else {
             Voxel::Rock
         }
+    }
+
+    /// Whether a step between neighbours climbs up or down a wall anywhere but at its back.
+    pub fn is_front(&self, from: IVec2, to: IVec2) -> bool {
+        let (a, b) = (self.climbs[cell_index(from)], self.climbs[cell_index(to)]);
+        // Along the top of a wall anyone can walk.
+        if (a & WALL != 0) == (b & WALL != 0) {
+            return false;
+        }
+        let climbs = (self.walk(from).floor as i32 - self.walk(to).floor as i32).abs() > 2;
+        let (wall, step) = if a & WALL != 0 {
+            (a, to - from)
+        } else {
+            (b, from - to)
+        };
+        let open = |i: usize| wall & (1 << i) != 0;
+        climbs && !STEPS.iter().position(|s| s.0 == step).is_some_and(open)
     }
 
     pub fn walk(&self, c: IVec2) -> Walk {

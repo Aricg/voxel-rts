@@ -152,6 +152,19 @@ impl Front {
         self.at(p).abs() / slope.max(f32::EPSILON)
     }
 
+    /// The direction in which a team's own pull grows, which close to the line leads away from it.
+    pub(super) fn retreat(&self, team: TeamId, c: IVec2) -> Option<Vec2> {
+        if self.balance.is_empty() {
+            return None;
+        }
+        let p = c.as_vec2() + 0.5;
+        let step = SPACING as f32 / 2.0;
+        let slope = |d: Vec2| self.at(p + d) - self.at(p - d);
+        let slope = vec2(slope(vec2(step, 0.0)), slope(vec2(0.0, step)));
+        let ours = if team == PLAYER { slope } else { -slope };
+        ours.try_normalize()
+    }
+
     /// Points along the line, a few voxels apart.
     pub fn line(&self) -> &[IVec2] {
         &self.line

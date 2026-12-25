@@ -122,6 +122,7 @@ impl Settlement {
         }
         self.until_inspection = SECONDS_BETWEEN_INSPECTIONS;
         let line = self.plan.front.line().to_vec();
+        self.find_backs(&line);
         for team in 0..self.teams.len() {
             self.teams[team].posts = self.find_posts(team, &line);
         }
@@ -198,22 +199,17 @@ impl Settlement {
         posts
     }
 
-    /// Where to climb up to a post, on the town's side of the wall if possible.
+    /// Where to climb up to a post, at the back of the wall.
     fn foot_of_wall(&self, team: TeamId, at: IVec2) -> Option<IVec2> {
-        let hearth = self.teams[team].hearth;
         let across = self.is_across(team, at);
-        let from_hearth = |c: IVec2| (c - hearth).length_squared();
-        stamp(at, FURTHEST_FOOT * 2 + 1)
-            .into_iter()
-            .filter(|c| {
-                !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
-                    && self.world.walk(*c).kind != WalkKind::Obstacle
-                    && (across || !self.plan.front.is_off_limits(team, *c))
-            })
-            .min_by_key(|c| {
-                let outside = from_hearth(*c) >= from_hearth(at);
-                (outside, (*c - at).length_squared(), c.y, c.x)
-            })
+        let mut near = stamp(at, FURTHEST_FOOT * 2 + 1);
+        near.sort_by_key(|c| ((*c - at).length_squared(), c.y, c.x));
+        near.into_iter().find(|c| {
+            !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
+                && self.world.walk(*c).kind != WalkKind::Obstacle
+                && (across || !self.plan.front.is_off_limits(team, *c))
+                && self.can_climb(stroke(*c, at))
+        })
     }
 
     /// Stands on a wall across the front line, or on the nearest to it with room. If every wall is

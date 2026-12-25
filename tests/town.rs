@@ -1395,3 +1395,74 @@ fn soldiers_on_walls_hit_each_other_with_arrows() {
     }
     assert!(us > 0 && them > 0, "{us} of ours and {them} of theirs hit");
 }
+
+/// Plays on, and counts how often someone climbs a finished wall and how often from its front.
+fn watch_climbs(t: &mut Settlement, seconds: f32) -> (usize, usize) {
+    let (mut backs, mut fronts) = (0, 0);
+    for _ in 0..(seconds / STEP) as u32 {
+        t.tick();
+        for v in &t.villagers {
+            let (from, to) = (cell_of(v.previous), v.cell());
+            if (from - to).abs().max_element() == 1 {
+                let climb = |c: IVec2| t.world.walk(c).floor as i32;
+                fronts += usize::from(t.world.is_front(from, to));
+                backs += usize::from((climb(from) - climb(to)).abs() > 2);
+            }
+        }
+    }
+    (backs - fronts, fronts)
+}
+
+fn cell_of(p: bevy::math::Vec3) -> IVec2 {
+    ivec2(p.x.floor() as i32, p.z.floor() as i32)
+}
+
+#[test]
+fn walls_are_climbed_only_from_the_back() {
+    let mut t = garrison();
+    let hearth = t.teams[PLAYER].hearth;
+    // The rival is to the east, so the west is the back. Towers stick out of the wall by a cell.
+    let mut seen = 0;
+    for y in -5..=5 {
+        let at = |x: i32| hearth + ivec2(x, y);
+        let is_low = |c: IVec2| t.world.walk(c).floor as i32 <= t.world.surface(c) + 2;
+        if is_low(at(20)) && is_low(at(16)) {
+            assert!(t.world.is_front(at(20), at(19)));
+            assert!(t.world.is_front(at(19), at(20)));
+            assert!(!t.world.is_front(at(16), at(17)));
+            seen += 1;
+        }
+    }
+    assert!(seen > 3);
+
+    // Soldiers get up and down that way.
+    let mut climbs = (0, 0);
+    for share in [0, 100, 0, 50] {
+        t.teams[PLAYER].soldier_share = share;
+        let more = watch_climbs(&mut t, 40.0);
+        climbs = (climbs.0 + more.0, climbs.1 + more.1);
+    }
+    assert!(climbs.0 > 0);
+    assert_eq!(climbs.1, 0);
+
+    // Around a whole town, the inside is the back on every side.
+    let mut t = town();
+    let corners = [
+        ivec2(-24, -24),
+        ivec2(24, -24),
+        ivec2(24, 24),
+        ivec2(-24, 24),
+    ];
+    for i in 0..4 {
+        drag(&mut t, Tool::Wall, 3, corners[i], corners[(i + 1) % 4]);
+    }
+    finish(&mut t);
+    run(&mut t, 2.0);
+    let hearth = t.teams[PLAYER].hearth;
+    for side in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
+        // Beside the middle, where there may be a gate.
+        let c = hearth + ivec2(side.y, side.x) * 14 + side * 24;
+        assert!(t.world.is_front(c + side * 2, c + side), "{side}");
+        assert!(!t.world.is_front(c - side * 2, c - side), "{side}");
+    }
+}

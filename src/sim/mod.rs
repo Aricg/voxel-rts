@@ -6,6 +6,7 @@
 
 mod arrows;
 pub mod blueprint;
+mod climb;
 mod combat;
 pub mod farm;
 pub mod fire;
@@ -30,6 +31,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use arrows::Arrow;
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
+use climb::Rings;
 use farm::Fields;
 use fire::Fires;
 use plan::{Cell, Plan, Tool};
@@ -200,6 +202,7 @@ pub struct Settlement {
     arrows: Vec<Arrow>,
     /// Where burning arrows have hit buildings, and when.
     torched: HashMap<IVec2, f32>,
+    rings: Rings,
     router: Router,
     rng: Rng,
 }
@@ -246,6 +249,7 @@ impl Settlement {
             dying: Vec::new(),
             arrows: Vec::new(),
             torched: HashMap::default(),
+            rings: Rings::default(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };

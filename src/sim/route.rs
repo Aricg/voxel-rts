@@ -7,7 +7,7 @@ use bevy::math::{IVec2, ivec2};
 
 use super::world::{CELLS, WalkKind, World, cell_index, in_map};
 
-const STEPS: [(IVec2, f32); 8] = [
+pub(super) const STEPS: [(IVec2, f32); 8] = [
     (IVec2::new(1, 0), 1.0),
     (IVec2::new(-1, 0), 1.0),
     (IVec2::new(0, 1), 1.0),
@@ -25,6 +25,10 @@ const FIELD_COST: f32 = 1.6;
 /// out, and nobody is ever stuck for good.
 const CLIMB_COST: f32 = 160.0;
 const OBSTACLE_COST: f32 = 25.0;
+
+/// What climbing the front of a wall costs: more than any way round, so it only happens when there is
+/// none.
+const FRONT_COST: f32 = 10_000.0;
 
 /// Reusable A* search.
 pub struct Router {
@@ -53,6 +57,7 @@ fn step_cost(world: &World, from: IVec2, to: IVec2) -> f32 {
         0 => 0.0,
         1 => 0.3,
         2 => 3.0,
+        _ if world.is_front(from, to) => FRONT_COST,
         _ => CLIMB_COST,
     };
     climb

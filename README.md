@@ -94,6 +94,12 @@ the nearest to the line first. When the line moves, they move with it. Only when
 the rest patrol along the foot of the walls on your own side. Soldiers do not gather, build or farm, but
 still run for water when there is a fire.
 
+A finished town wall can be climbed, up or down, only at its back: the side facing away from the front
+line. That goes for everyone, of either town. If the wall runs towards the line, the back is the side
+nearer to its town's first storage, and if it goes all the way around the town, it is the inside. The
+ends of a wall cannot be climbed. Gates stay open to all. Somebody with no other way at all may still
+climb the front, so nobody is ever stuck.
+
 Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
 and never cross it themselves except to reach one of your own walls. On the way there the other town's
 soldiers may attack them, and they fight back.
@@ -210,6 +216,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/fire.rs` | How fire spreads, and the bucket brigade |
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
+| `src/sim/climb.rs` | Which side of a wall is its back |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
 | `src/sim/arrows.rs` | Whom soldiers on walls shoot at, and arrows in the air |
 | `src/sim/raid.rs` | Which buildings soldiers burn down |
