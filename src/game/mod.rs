@@ -5,6 +5,7 @@ mod brush;
 mod camera;
 mod flames;
 mod front;
+mod gates;
 mod hud;
 pub mod mesher;
 mod options;
@@ -93,6 +94,7 @@ pub fn run() -> AppExit {
             arrows::plugin,
             flames::plugin,
             front::plugin,
+            gates::plugin,
             rally::plugin,
             brush::plugin,
             hud::plugin,

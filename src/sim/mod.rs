@@ -11,6 +11,7 @@ mod combat;
 pub mod farm;
 pub mod fire;
 pub mod front;
+pub mod gate;
 mod growth;
 pub mod plan;
 mod raid;
@@ -35,6 +36,7 @@ use blueprint::{Blueprint, Phase, SiteKind, cell_of};
 use climb::{Areas, Rings};
 use farm::Fields;
 use fire::Fires;
+use gate::Gate;
 use plan::{Cell, Plan, Tool};
 use rally::Spot;
 use rival::Brain;
@@ -182,6 +184,8 @@ pub struct Settlement {
     pub villagers: Vec<Villager>,
     pub fields: Fields,
     pub fires: Fires,
+    /// The doors in finished gates of town walls.
+    pub gates: Vec<Gate>,
     /// Goes up whenever the plan or the outstanding work is worked out again.
     pub revision: u64,
     pub elapsed: f32,
@@ -244,6 +248,7 @@ impl Settlement {
             villagers: Vec::new(),
             fields: Fields::default(),
             fires,
+            gates: Vec::new(),
             revision: 0,
             elapsed: 0.0,
             villager_cap: MAX_VILLAGERS,
@@ -336,6 +341,7 @@ impl Settlement {
         for i in 0..self.villagers.len() {
             self.tick_villager(i);
         }
+        self.tick_gates();
         self.tick_arrows();
         self.bury();
         self.show_stock();

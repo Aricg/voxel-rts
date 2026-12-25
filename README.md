@@ -100,7 +100,9 @@ nearer to its town's first storage, and if it goes all the way around the town, 
 ends of a wall cannot be climbed. Somebody with no other way at all may still climb the front of
 their own town's walls.
 
-Gates open only for the town they belong to, and the other town can never climb the front. Whoever
+Gates have doors with a stripe in their town's colour. They swing open when somebody from that town
+comes within six voxels and shut behind them. The other town cannot pass, not even while they stand
+open, and can never climb the front. The doors come free with the wall and do not burn. Whoever
 gets behind a wall can climb it, and can always climb down the front to get away. People take no work
 that a wall keeps them from, and drop what they are doing if one shuts them out.
 
@@ -232,6 +234,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
 | `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
 | `src/sim/wall.rs` | Town walls, towers and gates |
+| `src/sim/gate.rs` | The doors in gates, and who they open for |
 | `src/sim/farm.rs` | Crops and field work |
 | `src/sim/fire.rs` | How fire spreads, and the bucket brigade |
 | `src/sim/season.rs` | The calendar and what it changes |

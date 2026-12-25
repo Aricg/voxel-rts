@@ -1505,6 +1505,12 @@ fn watch_gates(t: &mut Settlement, seconds: f32) {
             let near = (from - to).abs().max_element() == 1;
             assert!(!near || !t.world.is_shut(v.team, from, to), "{from} {to}");
         }
+        for g in &t.gates {
+            let own = t.people(g.team).map(|v| g.distance(v.pos.xz()));
+            let own = own.fold(f32::MAX, f32::min);
+            assert!(own > 0.5 || g.open > 0.8, "walked through a shut door");
+            assert!(own < 14.0 || g.open <= g.previous, "opened for nobody");
+        }
     }
 }
 
@@ -1547,6 +1553,7 @@ fn gates_open_only_for_their_own_town() {
     // From outside they do not get in, though the trees in there are the nearest.
     put(&mut t, hearth + ivec2(0, 34));
     let mut own = 0;
+    assert!(!t.gates.is_empty());
     for _ in 0..60 {
         watch_gates(&mut t, 1.0);
         assert!(!inside(t.villager(guest).unwrap().cell()));

@@ -264,7 +264,7 @@ impl World {
     }
 
     /// Whether a cell of a finished wall is a way through it.
-    fn is_gateway(&self, c: IVec2) -> bool {
+    pub(super) fn is_gateway(&self, c: IVec2) -> bool {
         self.climbs[cell_index(c)] & WALL != 0 && self.walk(c).floor as i32 <= self.surface(c) + 2
     }
 

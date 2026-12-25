@@ -19,7 +19,7 @@ const HEIGHT: i32 = 7;
 const TOWER: i32 = 4;
 const GATEHOUSE: i32 = 2;
 /// Headroom in a gate.
-const ARCH: i32 = 4;
+pub(super) const ARCH: i32 = 4;
 /// The thickest wall that a path still opens all the way through.
 const THICKEST: i32 = 8;
 const BETWEEN_TOWERS: i32 = 22;
