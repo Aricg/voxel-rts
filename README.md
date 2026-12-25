@@ -59,7 +59,9 @@ The panel in the top left shows what your town has out of what it needs. A line 
 falls short.
 
 - **Villagers 14/20**: people, and how many your homes have room for. A home counts once most of it
-  stands. The first number turns red when the town is at the **Max people** limit.
+  stands. The first six people are there from the start and stay without a home, but nobody new comes
+  until your homes have more room than you have people. The first number turns red when the town is at
+  the **Max people** limit.
 - **Working 12/14**: workers with something to do, out of all of them. Soldiers are not counted. It
   turns orange when people are idle although there is still something to build.
 - **Wood 75/118** and **Stone 58/64**: what is in storage, and what it takes to finish everything

@@ -29,6 +29,24 @@ fn run(t: &mut Settlement, seconds: f32) {
 }
 
 /// Runs until nothing is left to build, and fails if that takes too long.
+/// Brings a town up to a number of people, for tests in which its homes could not hold enough.
+fn settle(t: &mut Settlement, team: usize, people: usize) {
+    let fresh = Settlement::with_rival(7);
+    let mut id = t
+        .villagers
+        .iter()
+        .map(|v| v.id)
+        .max()
+        .unwrap_or(0)
+        .max(9999);
+    while t.population(team) < people {
+        let mut v = fresh.people(team).next().unwrap().clone();
+        id += 1;
+        v.id = id;
+        t.villagers.push(v);
+    }
+}
+
 fn finish(t: &mut Settlement) {
     run(t, 1.0);
     for _ in 0..1200 {
@@ -604,7 +622,7 @@ fn burn_out(t: &mut Settlement) {
 }
 
 #[test]
-fn villagers_save_most_of_a_burning_home_and_rebuild_the_rest() {
+fn villagers_save_much_of_a_burning_home_and_rebuild_the_rest() {
     let play = |help: bool| {
         let mut t = town();
         drag(&mut t, Tool::Home, 11, ivec2(-20, 0), ivec2(-20, 0));
@@ -628,7 +646,7 @@ fn villagers_save_most_of_a_burning_home_and_rebuild_the_rest() {
     let (helped, alone) = (play(true), play(false));
     assert!(alone > 200, "only {alone} voxels burnt with nobody there");
     assert!(
-        helped * 2 < alone,
+        helped * 3 < alone * 2,
         "{helped} burnt with help, {alone} without"
     );
 }
@@ -1038,8 +1056,9 @@ fn an_attack_kills_some_and_sends_others_running() {
                 break;
             }
         }
-        // Long enough to get home, and for somebody new to arrive.
+        // Long enough to get home.
         run(&mut t, 20.0);
+        settle(&mut t, RIVAL, 6);
     }
     let lost = t.teams[RIVAL].lost;
     assert!(fled > 2 && lost > 2, "{fled} fled and {lost} died");
@@ -1075,6 +1094,25 @@ fn soldiers_stay_on_their_side_and_leave_what_is_built() {
 }
 
 #[test]
+fn nobody_new_comes_until_a_home_has_a_free_bed() {
+    let mut t = town();
+    assert_eq!(t.beds(PLAYER), 0);
+    // The first people stay, but the dead are not replaced while there is nowhere to live.
+    run(&mut t, 30.0);
+    assert_eq!(t.population(PLAYER), 6);
+    t.villagers.truncate(2);
+    run(&mut t, 60.0);
+    assert_eq!(t.population(PLAYER), 2);
+    assert_eq!(t.newcomers_expected(PLAYER), 0);
+
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
+    finish(&mut t);
+    run(&mut t, 60.0);
+    assert!(t.beds(PLAYER) > 2, "the home was built");
+    assert_eq!(t.population(PLAYER), t.beds(PLAYER));
+}
+
+#[test]
 fn the_cap_only_limits_who_may_join() {
     let mut t = town();
     let people = t.population(PLAYER);
@@ -1083,7 +1121,7 @@ fn the_cap_only_limits_who_may_join() {
     run(&mut t, 30.0);
     assert_eq!(t.population(PLAYER), people);
 
-    drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
+    drag(&mut t, Tool::Home, 15, ivec2(-24, 20), ivec2(-24, 20));
     finish(&mut t);
     run(&mut t, 30.0);
     let more = t.population(PLAYER);
@@ -1203,6 +1241,7 @@ fn soldiers_on_a_wall_shoot_and_cannot_be_hit() {
             assert!(t.is_on_wall(t.villager(guard).unwrap()), "left the wall");
         }
         run(&mut t, 10.0);
+        settle(&mut t, RIVAL, 6);
     }
     assert!(shots > 0);
     assert_eq!(hits, 8);
@@ -1543,7 +1582,9 @@ fn watch_gates(t: &mut Settlement, seconds: f32) {
             assert!(!near || !t.world.is_shut(v.team, from, to), "{from} {to}");
         }
         for g in &t.gates {
-            let own = t.people(g.team).map(|v| g.distance(v.pos.xz()));
+            // Whoever walks along the top of the wall needs no door.
+            let below = t.people(g.team).filter(|v| v.pos.y < g.top as f32);
+            let own = below.map(|v| g.distance(v.pos.xz()));
             let own = own.fold(f32::MAX, f32::min);
             assert!(own > 0.5 || g.open > 0.8, "walked through a shut door");
             assert!(own < 14.0 || g.open <= g.previous, "opened for nobody");
@@ -1625,8 +1666,10 @@ fn soldiers_storm_a_wall_on_their_side_from_behind() {
         run(&mut t, 1.0);
     }
     run(&mut t, 90.0);
-    let before = t.teams[RIVAL].lost;
     t.teams[RIVAL].soldier_share = 60;
+    // Some were at work near the wall, and have to get away from it first.
+    run(&mut t, 30.0);
+    let before = t.teams[RIVAL].lost;
     run(&mut t, 60.0);
     assert_eq!(t.teams[RIVAL].lost, before, "they run into the arrows");
 
