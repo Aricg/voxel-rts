@@ -539,6 +539,9 @@ impl Settlement {
         let flames = self.fires.flames.iter();
         let flames = flames.filter(|(_, f)| f.near == Some(team));
         let mut cells: Vec<IVec2> = flames.map(|(k, _)| cell_of(place(*k))).collect();
+        // Soldiers leave fires past the front line to others.
+        let soldier = self.villagers[i].soldier;
+        cells.retain(|c| !soldier || !self.is_over_the_line(team, *c));
         cells.sort_by_key(|c| (c.y, c.x));
         cells.dedup();
         cells.into_iter().min_by_key(|c| {
@@ -571,6 +574,7 @@ impl Settlement {
     fn fetch_water(&mut self, i: usize, target: IVec2) {
         let me = self.villagers[i].cell();
         let team = self.villagers[i].team;
+        let soldier = self.villagers[i].soldier;
         let wells = self.blueprint.wells.iter().copied().filter(|c| {
             if self.plan.owner(*c) != Some(team) {
                 return false;
@@ -583,6 +587,7 @@ impl Settlement {
         };
         let source = wells
             .chain(self.fires.shore.iter().copied())
+            .filter(|c| !soldier || !self.is_over_the_line(team, *c))
             .min_by_key(there_and_back)
             .unwrap_or(self.teams[team].hearth);
         let v = &mut self.villagers[i];

@@ -1,6 +1,6 @@
 //! The building rules and the villager loop, played without a window.
 
-use bevy::math::{IVec2, ivec2, ivec3};
+use bevy::math::{IVec2, Vec3Swizzles, ivec2, ivec3, vec3};
 use voxel_rts::sim::blueprint::{Site, SiteKind};
 use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
@@ -699,7 +699,7 @@ fn rivals() -> Settlement {
 }
 
 #[test]
-fn the_rival_builds_a_town_of_its_own_and_leaves_the_player_alone() {
+fn the_rival_builds_a_town_of_its_own_and_leaves_the_players_standing() {
     let mut t = rivals();
     let before: Vec<IVec2> = t.plan.cells_of(Cell::Yard).collect();
     run(&mut t, 900.0);
@@ -711,7 +711,8 @@ fn the_rival_builds_a_town_of_its_own_and_leaves_the_player_alone() {
     assert!(kinds(SiteKind::Path) >= 1);
     assert!(kinds(SiteKind::Farm) >= 1);
     assert!(t.population(RIVAL) > 12, "only {}", t.population(RIVAL));
-    assert_eq!(t.population(PLAYER), 6);
+    // By now the rival has soldiers, and all the land.
+    assert!((1..=6).contains(&t.population(PLAYER)));
     assert_eq!(t.homes_of(PLAYER).count(), 0);
     for c in before {
         assert_eq!(t.plan.get(c), Cell::Yard);
@@ -958,4 +959,131 @@ fn a_growing_town_leaves_finished_homes_alone() {
     for team in [PLAYER, RIVAL] {
         assert!(t.homes_of(team).count() > 3, "team {team} stopped building");
     }
+}
+
+/// Two quiet towns, the player's with a wall towards the rival and half its people on it.
+fn garrison() -> Settlement {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.teams[RIVAL].growing = false;
+    t.fires.accidents = false;
+    drag(&mut t, Tool::Wall, 3, ivec2(18, -6), ivec2(18, 6));
+    for _ in 0..600 {
+        run(&mut t, 1.0);
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+    }
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 40.0);
+    assert!(t.people(PLAYER).any(|v| v.soldier));
+    t
+}
+
+#[test]
+fn soldiers_go_after_builders_on_their_side_and_erase_the_plans() {
+    let mut t = garrison();
+    // Room for a home on the player's side, some way behind the line.
+    let site = ivec2(front_line(&t) - 24, t.teams[PLAYER].hearth.y - 80);
+    assert_eq!(t.plan.front.side(site), Some(PLAYER));
+    assert!(t.paint(RIVAL, Tool::Home, site, 9));
+    let mut fought = false;
+    for _ in 0..(180.0 / STEP) as u32 {
+        t.tick();
+        for v in &t.villagers {
+            fought |= matches!(v.activity, Activity::Attack { .. });
+            assert!(!v.soldier || t.plan.front.side(v.cell()) != Some(1 - v.team));
+        }
+    }
+    assert!(fought);
+    assert_eq!(t.teams[PLAYER].lost, 0);
+    assert_eq!(t.plan.get(site), Cell::Empty, "the plan is gone");
+    // Nothing stays claimed by the dead, and the survivors carry on.
+    let claimed: u32 = t.world.deposits.iter().map(|d| d.claimed).sum();
+    let gathering = |v: &&voxel_rts::sim::Villager| matches!(v.activity, Activity::Gather { .. });
+    assert_eq!(
+        claimed as usize,
+        t.villagers.iter().filter(gathering).count()
+    );
+}
+
+#[test]
+fn an_attack_kills_some_and_sends_others_running() {
+    let mut t = garrison();
+    let mut fled = 0;
+    for _ in 0..24 {
+        // Someone from the rival town turns up below the wall.
+        let below = t.teams[PLAYER].posts[0].at + ivec2(12, 0);
+        let height = t.world.surface(below) as f32 + 1.0;
+        let ready = |v: &voxel_rts::sim::Villager| v.team == RIVAL && v.activity != Activity::Flee;
+        let i = t.villagers.iter().position(ready).unwrap();
+        let spot = below.as_vec2().extend(height).xzy() + vec3(0.5, 0.0, 0.5);
+        let (id, lost) = (t.villagers[i].id, t.teams[RIVAL].lost);
+        for _ in 0..(20.0 / STEP) as u32 {
+            // They stay where they are, whatever they were up to.
+            let i = t.villagers.iter().position(|v| v.id == id).unwrap();
+            t.villagers[i].pos = spot;
+            t.tick();
+            let victim = t.villager(id);
+            if victim.is_some_and(|v| v.activity == Activity::Flee) {
+                fled += 1;
+                break;
+            }
+            if victim.is_none() {
+                assert_eq!(t.teams[RIVAL].lost, lost + 1);
+                break;
+            }
+        }
+        // Long enough to get home, and for somebody new to arrive.
+        run(&mut t, 20.0);
+    }
+    let lost = t.teams[RIVAL].lost;
+    assert!(fled > 2 && lost > 2, "{fled} fled and {lost} died");
+    assert_eq!(t.teams[PLAYER].lost, 0);
+}
+
+#[test]
+fn soldiers_stay_on_their_side_and_leave_what_is_built() {
+    let mut t = garrison();
+    let line = front_line(&t);
+    // Out of everyone's reach, on the rival's own side.
+    let far = ivec2(line + 30, t.teams[PLAYER].hearth.y - 80);
+    assert!(t.paint(RIVAL, Tool::Home, far, 9));
+    run(&mut t, 60.0);
+    assert_eq!(t.plan.get(far), Cell::Home);
+    assert_eq!(t.teams[RIVAL].lost, 0);
+
+    // Soldiers stand right by this path, but it was finished before there were any.
+    let mut t = garrison();
+    t.teams[PLAYER].soldier_share = 0;
+    let post = t.teams[PLAYER].posts[0].at;
+    let path = post + ivec2(9, 0);
+    t.paint(RIVAL, Tool::Path, path, 3);
+    for _ in 0..300 {
+        run(&mut t, 1.0);
+        if t.work_left_for(RIVAL) == 0 {
+            break;
+        }
+    }
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 30.0);
+    assert_eq!(t.plan.get(path), Cell::Path);
+}
+
+#[test]
+fn a_town_that_has_lost_its_land_and_people_can_begin_again() {
+    let mut t = rivals();
+    // Left alone this long, the rival has soldiers and holds even the player's hearth.
+    run(&mut t, 900.0);
+    let hearth = t.teams[PLAYER].hearth;
+    assert_eq!(t.plan.front.side(hearth), Some(RIVAL));
+    assert!(t.people(RIVAL).any(|v| v.soldier));
+    t.villagers.retain(|v| v.team != PLAYER);
+    run(&mut t, 90.0);
+    assert!(t.population(PLAYER) > 2);
+    let home = hearth - ivec2(20, 0);
+    t.paint(PLAYER, Tool::Home, home, 9);
+    run(&mut t, 240.0);
+    assert_eq!(t.plan.get(home), Cell::Home);
+    assert!(t.beds(PLAYER) > 6, "the home was built");
 }

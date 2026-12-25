@@ -9,7 +9,7 @@ use bevy::math::{IVec2, ivec2};
 use super::blueprint::{SIDES, SiteKind, at};
 use super::farm::FORAGERS;
 use super::plan::{Cell, Tool, stamp, stroke};
-use super::{MAX_VILLAGERS, STEP, Settlement, TeamId, Villager};
+use super::{MAX_VILLAGERS, STEP, Settlement, TeamId};
 
 const SECONDS_BETWEEN_IDEAS: f32 = 7.0;
 const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
@@ -108,8 +108,7 @@ impl Settlement {
         let c = self.rng.pick(&doors).copied();
         let c = c.unwrap_or(hearth + ivec2(3, 3));
         let look = self.rng.next_u32();
-        self.villagers
-            .push(Villager::new(&self.world, team, c, look));
+        self.add_villager(team, c, look);
     }
 
     /// Starts a new home or yard beside a path.

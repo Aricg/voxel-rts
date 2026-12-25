@@ -26,6 +26,8 @@ const PEOPLE_FOR_WALL: usize = 24;
 const STONE_FOR_WALL: u32 = 30;
 const NEAREST_WALL: i32 = 24;
 const FURTHEST_WALL: i32 = 46;
+/// Percentage of the people who are soldiers once there is a wall.
+const SOLDIERS: u32 = 20;
 
 /// What the computer keeps in mind between ideas.
 #[derive(Debug, Default)]
@@ -192,6 +194,9 @@ impl Settlement {
         }
         if let Some(brain) = &mut self.teams[team].brain {
             brain.walled = painted;
+        }
+        if painted {
+            self.teams[team].soldier_share = SOLDIERS;
         }
         painted
     }

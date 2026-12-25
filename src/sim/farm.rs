@@ -94,6 +94,13 @@ impl Fields {
         self.crops.values()
     }
 
+    /// Leaves a bed for someone else to work on.
+    pub(super) fn release(&mut self, c: IVec2) {
+        if let Some(crop) = self.get_mut(c) {
+            crop.claimed = false;
+        }
+    }
+
     fn get_mut(&mut self, c: IVec2) -> Option<&mut Crop> {
         self.crops.get_mut(&(c.y, c.x))
     }

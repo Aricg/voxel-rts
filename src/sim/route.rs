@@ -65,8 +65,16 @@ fn step_cost(world: &World, from: IVec2, to: IVec2) -> f32 {
 }
 
 impl Router {
-    /// Cells to walk through to get within `reach` of `goal`, excluding the start.
-    pub fn find(&mut self, world: &World, start: IVec2, goal: IVec2, reach: i32) -> Vec<IVec2> {
+    /// Cells to walk through to get within `reach` of `goal`, excluding the start. Never enters
+    /// `closed` cells from outside them.
+    pub fn find(
+        &mut self,
+        world: &World,
+        start: IVec2,
+        goal: IVec2,
+        reach: i32,
+        closed: impl Fn(IVec2) -> bool,
+    ) -> Vec<IVec2> {
         self.round += 1;
         self.heap.clear();
         let guess =
@@ -90,9 +98,10 @@ impl Router {
             if near && (world.walk(c).kind != WalkKind::Obstacle || c == goal) {
                 return self.trace(i);
             }
+            let inside = closed(c);
             for (s, length) in STEPS {
                 let q = c + s;
-                if !in_map(q) {
+                if !in_map(q) || (!inside && closed(q)) {
                     continue;
                 }
                 let mut cost = step_cost(world, c, q) * length;

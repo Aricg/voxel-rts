@@ -52,10 +52,18 @@ pub enum Activity {
     Wander,
     /// On the way to a post as a soldier, or standing guard there.
     Patrol,
+    /// Running up to someone from another town, then striking.
+    Attack {
+        enemy: u32,
+    },
+    /// Running home after an attack.
+    Flee,
 }
 
 #[derive(Clone, Debug)]
 pub struct Villager {
+    /// Stays the same for life, and is never given to anyone else.
+    pub id: u32,
     pub team: TeamId,
     /// Soldiers leave the town's work to others, but still help put out fires.
     pub soldier: bool,
@@ -91,9 +99,10 @@ pub struct Villager {
 }
 
 impl Villager {
-    pub fn new(world: &World, team: TeamId, c: IVec2, look: u32) -> Self {
+    pub fn new(world: &World, id: u32, team: TeamId, c: IVec2, look: u32) -> Self {
         let pos = foot(world, c);
         Self {
+            id,
             team,
             soldier: false,
             post: None,
@@ -149,6 +158,24 @@ impl Villager {
         self.bucket = false;
         self.route.clear();
         self.timer = 0.0;
+    }
+
+    /// Lets go of a load, without bringing it anywhere.
+    pub(super) fn drop_load(&mut self) {
+        self.carrying = None;
+        self.load = 0;
+        self.reaped = 0;
+    }
+
+    /// Takes back the material set aside for one voxel.
+    pub(super) fn put_aside(&mut self, material: Material, e: &Edit) {
+        *self.salvage.of_mut(material) += e.cost;
+    }
+
+    /// Goes only half the way, unless it is a short one.
+    pub(super) fn shorten_route(&mut self) {
+        let half = self.route.len() / 2;
+        self.route.truncate(half.max(8));
     }
 
     /// Watches a cell for a while, after walking to wherever the route leads.
@@ -235,10 +262,21 @@ impl Settlement {
         let team = self.villagers[i].team;
         let hunger = if self.is_hungry(team) { 0.75 } else { 1.0 };
         let v = &mut self.villagers[i];
-        let hurry = if v.is_firefighter() { 1.5 } else { 1.0 };
+        let hurry = match v.activity {
+            Activity::Draw | Activity::Douse => 1.5,
+            Activity::Attack { .. } => 1.4,
+            Activity::Flee => 1.6,
+            _ => 1.0,
+        };
         let pace = Calendar::at(self.elapsed).pace() * hunger * hurry;
         v.previous = v.pos;
         v.working = false;
+        // The line may have moved since a soldier set off.
+        let front = &self.plan.front;
+        let over = |c: IVec2| front.side(c).is_some_and(|side| side != team);
+        if v.soldier && v.route.front().is_some_and(|c| over(*c)) && !over(v.cell()) {
+            v.drop_everything();
+        }
         if !v.walk(&self.world, pace) {
             return;
         }
@@ -265,6 +303,8 @@ impl Settlement {
             Activity::Farm => self.tend(i),
             Activity::Draw => self.draw_water(i),
             Activity::Douse => self.douse(i),
+            Activity::Attack { enemy } => self.attack(i, enemy),
+            Activity::Flee => self.villagers[i].activity = Activity::Idle,
             Activity::Wander => {
                 let v = &mut self.villagers[i];
                 v.timer -= STEP;
@@ -285,10 +325,19 @@ impl Settlement {
         }
     }
 
-    /// Sets off towards a cell. Returns false if there is no need to walk.
+    /// Sets off towards a cell. Returns false if there is no need to walk, or no way there.
+    /// Soldiers never cross the front line, except to come back.
     pub(super) fn send(&mut self, i: usize, goal: IVec2, reach: i32) -> bool {
         let start = self.villagers[i].cell();
-        self.villagers[i].route = self.router.find(&self.world, start, goal, reach).into();
+        let Villager { team, soldier, .. } = self.villagers[i];
+        let front = &self.plan.front;
+        let closed = |c: IVec2| soldier && front.side(c).is_some_and(|side| side != team);
+        let route = if closed(goal) {
+            Vec::new()
+        } else {
+            self.router.find(&self.world, start, goal, reach, closed)
+        };
+        self.villagers[i].route = route.into();
         !self.villagers[i].route.is_empty()
     }
 
@@ -326,7 +375,11 @@ impl Settlement {
             return;
         }
         let near = self.villagers[i].cell();
-        let goal = near + ivec2(self.rng.range(-14, 14), self.rng.range(-14, 14));
+        let mut goal = near + ivec2(self.rng.range(-14, 14), self.rng.range(-14, 14));
+        // Nobody strolls among the enemy.
+        if !self.is_safe(team, goal) {
+            goal = self.refuge(i);
+        }
         let goal = goal.clamp(ivec2(4, 4), ivec2(super::SIZE.x - 5, super::SIZE.z - 5));
         let v = &mut self.villagers[i];
         v.activity = Activity::Wander;
@@ -502,7 +555,7 @@ impl Settlement {
     }
 
     /// Adds the material a villager saved from old buildings to the stores.
-    fn store_salvage(&mut self, i: usize) {
+    pub(super) fn store_salvage(&mut self, i: usize) {
         let saved = std::mem::take(&mut self.villagers[i].salvage);
         let team = &mut self.teams[self.villagers[i].team];
         for m in [Material::Wood, Material::Stone] {

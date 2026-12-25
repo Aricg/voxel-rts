@@ -22,13 +22,24 @@ const HAIR: [[u8; 3]; 4] = [[62, 44, 34], [128, 78, 42], [206, 164, 88], [40, 38
 
 #[derive(Component)]
 struct Person {
-    id: usize,
+    id: u32,
     /// Whether they are drawn as a soldier.
     soldier: bool,
 }
 
 #[derive(Component)]
-struct Load(usize);
+struct Load(u32);
+
+/// Someone who was killed. They topple over, lie there for a moment and sink into the ground.
+#[derive(Component)]
+struct Fallen {
+    seconds: f32,
+    stood: Transform,
+}
+
+const TOPPLE: f32 = 0.35;
+const LIE: f32 = 4.0;
+const SINK: f32 = 1.0;
 
 #[derive(Resource)]
 struct Loads {
@@ -42,7 +53,7 @@ struct Loads {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup)
-        .add_systems(Update, (welcome, dress, pose, show_loads).chain());
+        .add_systems(Update, (welcome, dress, pose, show_loads, fall).chain());
 }
 
 fn setup(
@@ -120,25 +131,21 @@ fn welcome(
     town: Res<Town>,
     loads: Res<Loads>,
     mut meshes: ResMut<Assets<Mesh>>,
-    people: Query<(), With<Person>>,
+    mut next: Local<u32>,
 ) {
-    for (i, villager) in town
-        .0
-        .villagers
-        .iter()
-        .enumerate()
-        .skip(people.iter().len())
-    {
+    let first = *next;
+    for villager in town.0.villagers.iter().filter(|v| v.id >= first) {
+        *next = villager.id + 1;
         commands.spawn((
             Person {
-                id: i,
+                id: villager.id,
                 soldier: villager.soldier,
             },
             Mesh3d(meshes.add(figure(villager.team, villager.look, villager.soldier))),
             MeshMaterial3d(loads.skin.clone()),
             Transform::default(),
             children![(
-                Load(i),
+                Load(villager.id),
                 Mesh3d(loads.shape.clone()),
                 MeshMaterial3d(loads.wood.clone()),
                 Transform::from_xyz(0.0, 2.15, 0.0)
@@ -156,7 +163,9 @@ fn dress(
     mut people: Query<(&mut Person, &mut Mesh3d)>,
 ) {
     for (mut person, mut mesh) in &mut people {
-        let v = &town.0.villagers[person.id];
+        let Some(v) = town.0.villager(person.id) else {
+            continue;
+        };
         if person.soldier != v.soldier {
             person.soldier = v.soldier;
             mesh.0 = meshes.add(figure(v.team, v.look, v.soldier));
@@ -172,7 +181,9 @@ fn pose(
 ) {
     let t = time.elapsed_secs();
     for (person, mut transform) in &mut people {
-        let v = &town.0.villagers[person.id];
+        let Some(v) = town.0.villager(person.id) else {
+            continue;
+        };
         let mut p = v.previous.lerp(v.pos, clock.blend());
         let moving = v.pos.distance_squared(v.previous) > 1e-5;
         let beat = t * clock.speed as f32 + person.id as f32 * 0.7;
@@ -203,7 +214,10 @@ fn show_loads(
     )>,
 ) {
     for (load, mut visibility, mut material) in &mut shown {
-        let v = &town.0.villagers[load.0];
+        let Some(v) = town.0.villager(load.0) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
         let carrying = v.carrying;
         visibility.set_if_neq(if v.bucket || carrying.is_some() {
             Visibility::Inherited
@@ -218,6 +232,38 @@ fn show_loads(
         };
         if material.0 != *wanted {
             material.0 = wanted.clone();
+        }
+    }
+}
+
+fn fall(
+    mut commands: Commands,
+    time: Res<Time>,
+    clock: Res<Clock>,
+    town: Res<Town>,
+    people: Query<(Entity, &Person, &Transform), Without<Fallen>>,
+    mut fallen: Query<(Entity, &mut Fallen, &mut Transform)>,
+) {
+    for (entity, person, stood) in &people {
+        if town.0.villager(person.id).is_none() {
+            commands.entity(entity).remove::<Person>().insert(Fallen {
+                seconds: 0.0,
+                stood: *stood,
+            });
+        }
+    }
+    if clock.paused {
+        return;
+    }
+    for (entity, mut body, mut transform) in &mut fallen {
+        body.seconds += time.delta_secs();
+        let tilt = (body.seconds / TOPPLE).min(1.0).powi(2) * std::f32::consts::FRAC_PI_2;
+        let sunk = ((body.seconds - LIE) / SINK).max(0.0);
+        transform.rotation = body.stood.rotation * Quat::from_rotation_x(-tilt);
+        // Lying down, the back is on the ground rather than in it.
+        transform.translation = body.stood.translation + Vec3::Y * (0.3 * tilt.sin() - sunk);
+        if sunk >= 1.0 {
+            commands.entity(entity).despawn();
         }
     }
 }

@@ -72,15 +72,23 @@ When wood or stone runs low, people fetch it before they clear trees and boulder
 ## Soldiers
 
 The slider is greyed out until your people have finished their first stretch of wall. It starts at
-0%, with everyone a worker. Moving it turns that share of your people into soldiers at once, and
-moving it back returns them to work. Someone who is building, farming or carrying a load finishes
-that first. The share also holds as the town grows. If every wall is lost, soldiers go back to work
-until one stands again.
+0%, with everyone a worker. Moving it turns that share of your people into soldiers, and moving it
+back returns them to work. Someone who is building, farming or carrying a load finishes that first. The share also holds as the town grows. If every wall on your side of the front line is
+lost, soldiers go back to work until one stands again.
 
 Soldiers stand on top of the walls nearest the front line and look towards it. When the line moves,
 they move to whichever walls are nearest then. Those who do not fit patrol along the foot of the same
-walls. Soldiers do not gather, build or farm, but still run for water when there is a fire. They have
-nobody to fight yet, and the rival keeps none.
+walls. Soldiers do not gather, build or farm, but still run for water when there is a fire.
+
+Soldiers attack anyone from the other town who is on their side of the front line, soldiers included,
+and never cross it themselves. The two nearest go after each intruder. A blow either kills or sends
+the victim running home, with even odds. Whoever runs drops their load and is let go. Someone else
+takes over the work of the dead, and newcomers replace them while there are homes and food.
+
+A soldier within ten voxels of something the other town has painted erases it, unless building has
+begun. Homes, yards, fields and stretches of wall go whole, streets bit by bit.
+
+Within 32 voxels of their own hearth people and plans are safe, wherever the line is.
 
 ## The rival
 
@@ -105,7 +113,8 @@ that applies:
 5. Yards are full: paint another.
 6. Two dozen people or more and stone to spare: paint a wall around the town.
 
-It is peaceful for now.
+Once it has a wall, a fifth of its people are soldiers. Its own people never cross the front line, so
+for now only yours are at risk.
 
 ## The front line
 
@@ -135,7 +144,7 @@ new homes, but it never changes one that is already there, so homes stay one sto
 Wood, thatch, ripe wheat and trees burn, and sparks carry fire downwind over small gaps. Stone does
 not burn, and sparks cannot pass a town wall that stands higher than the flames. When a fire near
 the town is noticed, up to three quarters of the villagers run for water, from the well in the first
-yard or from the lake. Nobody dies, and burnt buildings are rebuilt.
+yard or from the lake. Nobody dies in a fire, and burnt buildings are rebuilt.
 
 Some summers lightning strikes a tree, and in autumn or winter a chimney may set a roof alight.
 
@@ -164,6 +173,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
+| `src/sim/combat.rs` | Whom soldiers attack, and which plans they erase |
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |
 | `src/sim/rival.rs` | The rules the computer paints by |

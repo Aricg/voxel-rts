@@ -173,6 +173,15 @@ impl Plan {
         }
         changed
     }
+
+    /// Wipes cells whoever they belong to. The old owner still tidies up what was begun there.
+    pub(super) fn clear(&mut self, cells: &[IVec2]) {
+        for &c in cells {
+            let i = cell_index(c);
+            self.cells[i] = Cell::Empty;
+            self.memory[i] = Memory::default();
+        }
+    }
 }
 
 /// The cells under a square brush `size` voxels wide.

@@ -1,0 +1,253 @@
+//! Fighting: soldiers go after anyone from another town on their own side of the front line, and
+//! clear away what the other town has painted near them but not built yet.
+
+use bevy::math::IVec2;
+use bevy::platform::collections::{HashMap, HashSet};
+
+use super::blueprint::{SiteKind, cell_of};
+use super::villager::Activity;
+use super::{STEP, Settlement, TeamId};
+
+const SECONDS_BETWEEN_LOOKS: f32 = 0.5;
+/// Soldiers who go after the same person.
+const GANG: usize = 2;
+/// How far a spear reaches, in cells.
+const SPEAR: i32 = 2;
+const SECONDS_PER_BLOW: f32 = 0.8;
+/// The chance that a blow kills. Whoever survives one runs home.
+const DEADLY: f32 = 0.5;
+/// A soldier this near to a site that nobody has begun to build erases it.
+const CLEARS: i32 = 10;
+/// Nobody is attacked, or has plans erased, this near to their own hearth, wherever the line is, so that a town which
+/// has lost all its land can still begin again.
+const HAVEN: i32 = 32;
+
+impl Settlement {
+    /// Whether a cell is on another town's side of the front line.
+    pub(super) fn is_over_the_line(&self, team: TeamId, c: IVec2) -> bool {
+        self.plan.front.side(c).is_some_and(|side| side != team)
+    }
+
+    /// Whether a team's people have nothing to fear from the other town's soldiers at a cell.
+    pub(super) fn is_safe(&self, team: TeamId, c: IVec2) -> bool {
+        self.is_haven(team, c) || !self.is_over_the_line(team, c)
+    }
+
+    fn is_haven(&self, team: TeamId, c: IVec2) -> bool {
+        (c - self.teams[team].hearth).abs().max_element() <= HAVEN
+    }
+
+    pub(super) fn tick_combat(&mut self) {
+        self.until_look -= STEP;
+        if self.until_look > 0.0 || self.teams.len() < 2 {
+            return;
+        }
+        self.until_look = SECONDS_BETWEEN_LOOKS;
+        self.call_to_arms();
+        self.clear_zones();
+    }
+
+    /// Whether soldiers of a team may attack someone. People who are running away are let go.
+    fn is_fair_game(&self, team: TeamId, enemy: usize) -> bool {
+        let v = &self.villagers[enemy];
+        v.team != team
+            && v.activity != Activity::Flee
+            && !self.is_over_the_line(team, v.cell())
+            && !self.is_safe(v.team, v.cell())
+    }
+
+    /// Sends the nearest soldiers after each intruder, and calls off those whose enemy got away.
+    fn call_to_arms(&mut self) {
+        let mut gangs: HashMap<(TeamId, u32), usize> = HashMap::default();
+        for i in 0..self.villagers.len() {
+            let Activity::Attack { enemy } = self.villagers[i].activity else {
+                continue;
+            };
+            let team = self.villagers[i].team;
+            let enemy_at = self.index_of(enemy);
+            if enemy_at.is_some_and(|e| self.is_fair_game(team, e)) {
+                *gangs.entry((team, enemy)).or_default() += 1;
+            } else {
+                self.villagers[i].drop_everything();
+            }
+        }
+        for team in 0..self.teams.len() {
+            for e in 0..self.villagers.len() {
+                if !self.is_fair_game(team, e) {
+                    continue;
+                }
+                let (enemy, at) = (self.villagers[e].id, self.villagers[e].cell());
+                let sent = gangs.get(&(team, enemy)).copied().unwrap_or(0);
+                for _ in sent..GANG {
+                    let ready = (0..self.villagers.len()).filter(|&i| {
+                        let v = &self.villagers[i];
+                        v.team == team
+                            && v.soldier
+                            && matches!(v.activity, Activity::Idle | Activity::Patrol)
+                            && !self.is_over_the_line(team, v.cell())
+                    });
+                    let far = |i: &usize| (self.villagers[*i].cell() - at).length_squared();
+                    let Some(i) = ready.min_by_key(far) else {
+                        break;
+                    };
+                    self.villagers[i].drop_everything();
+                    self.villagers[i].activity = Activity::Attack { enemy };
+                }
+            }
+        }
+    }
+
+    /// Runs up to an enemy and strikes.
+    pub(super) fn attack(&mut self, i: usize, enemy: u32) {
+        let team = self.villagers[i].team;
+        let target = self.index_of(enemy);
+        let Some(e) = target.filter(|e| self.is_fair_game(team, *e)) else {
+            self.villagers[i].drop_everything();
+            return;
+        };
+        let at = self.villagers[e].cell();
+        if (at - self.villagers[i].cell()).abs().max_element() > SPEAR {
+            if self.send(i, at, 1) {
+                // They will have moved by then, so look again half way.
+                self.villagers[i].shorten_route();
+            } else {
+                self.villagers[i].drop_everything();
+            }
+            return;
+        }
+        if !self.villagers[i].work_at(at, SECONDS_PER_BLOW) {
+            return;
+        }
+        if self.rng.chance(DEADLY) {
+            self.dying.push(enemy);
+        } else {
+            self.flee(e);
+        }
+        self.villagers[i].drop_everything();
+    }
+
+    fn flee(&mut self, i: usize) {
+        self.abandon_work(i);
+        self.villagers[i].drop_everything();
+        self.villagers[i].activity = Activity::Flee;
+        let refuge = self.refuge(i);
+        self.send(i, refuge, 2);
+    }
+
+    /// The nearest yard where a villager is safe.
+    pub(super) fn refuge(&self, i: usize) -> IVec2 {
+        let (team, from) = (self.villagers[i].team, self.villagers[i].cell());
+        self.pile_cells(team)
+            .filter(|c| self.is_safe(team, *c))
+            .min_by_key(|c| (*c - from).length_squared())
+            .unwrap_or(self.teams[team].hearth)
+    }
+
+    /// Takes away those who were killed during this step. Someone else can do what they had
+    /// promised to do, but what they carried is lost.
+    pub(super) fn bury(&mut self) {
+        for id in std::mem::take(&mut self.dying) {
+            let Some(i) = self.index_of(id) else { continue };
+            self.abandon_work(i);
+            self.teams[self.villagers[i].team].lost += 1;
+            // Keeps the others in order, which `index_of` relies on.
+            self.villagers.remove(i);
+        }
+    }
+
+    /// Gives up every claim someone has, so that others can take over, and drops what they carry.
+    fn abandon_work(&mut self, i: usize) {
+        let activity = self.villagers[i].activity;
+        if let Activity::Gather { deposit } = activity {
+            let d = &mut self.world.deposits[deposit];
+            d.claimed = d.claimed.saturating_sub(1);
+        }
+        let edits = std::mem::take(&mut self.villagers[i].edits);
+        if !edits.is_empty() {
+            // Puts what is missing back on the list of work.
+            self.replan = true;
+        }
+        if matches!(activity, Activity::Fetch { .. }) {
+            // The material is still in the yard.
+            for e in &edits {
+                if let Some(m) = e.voxel.material() {
+                    self.villagers[i].put_aside(m, e);
+                }
+            }
+            self.store_salvage(i);
+        }
+        for c in std::mem::take(&mut self.villagers[i].rows) {
+            self.fields.release(c);
+        }
+        self.villagers[i].drop_load();
+    }
+
+    /// Erases the other town's sites near soldiers, unless something stands there already.
+    fn clear_zones(&mut self) {
+        for team in 0..self.teams.len() {
+            let guards: Vec<IVec2> = self
+                .people(team)
+                .filter(|v| v.soldier)
+                .map(|v| v.cell())
+                .filter(|c| !self.is_over_the_line(team, *c))
+                .collect();
+            if guards.is_empty() {
+                continue;
+            }
+            let watched = |c: &IVec2| {
+                let near = |g: &IVec2| (*g - *c).abs().max_element() <= CLEARS;
+                guards.iter().any(near)
+            };
+            let sites = self.blueprint.sites.iter().enumerate();
+            let suspects: HashSet<usize> = sites
+                .filter(|(_, s)| s.team != team && s.cells.iter().any(watched))
+                .map(|(i, _)| i)
+                .collect();
+            if suspects.is_empty() {
+                continue;
+            }
+            let mut begun: HashSet<usize> = HashSet::default();
+            let mut built: HashSet<IVec2> = HashSet::default();
+            for (&at, part) in &self.blueprint.parts {
+                if suspects.contains(&part.site)
+                    && !part.voxel.is_air()
+                    && self.world.get(at) == part.voxel
+                    && self.world.natural(at) != part.voxel
+                {
+                    begun.insert(part.site);
+                    built.insert(cell_of(at));
+                }
+            }
+            let mut doomed: Vec<IVec2> = Vec::new();
+            for &i in &suspects {
+                let site = &self.blueprint.sites[i];
+                // Streets join up into one long site, so those go bit by bit.
+                if matches!(site.kind, SiteKind::Path | SiteKind::Garden) {
+                    let cells = site.cells.iter().copied();
+                    doomed.extend(cells.filter(|c| watched(c) && !built.contains(c)));
+                } else if !begun.contains(&i) {
+                    doomed.extend(&site.cells);
+                }
+            }
+            // The foot of a tower may stand on ground that nobody painted.
+            doomed.retain(|c| {
+                let owner = self.plan.owner(*c);
+                owner.is_some_and(|t| t != team && !self.is_haven(t, *c))
+            });
+            if !doomed.is_empty() {
+                self.plan.clear(&doomed);
+                self.replan = true;
+            }
+        }
+    }
+
+    /// Where someone is in the list of villagers, which is in order of their ids.
+    fn index_of(&self, id: u32) -> Option<usize> {
+        self.villagers.binary_search_by_key(&id, |v| v.id).ok()
+    }
+
+    /// Someone by their id, or nobody if they have died.
+    pub fn villager(&self, id: u32) -> Option<&super::Villager> {
+        self.index_of(id).map(|i| &self.villagers[i])
+    }
+}

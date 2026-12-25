@@ -1,4 +1,5 @@
-//! Soldiers: how many a town keeps, who serves, and which walls they stand on.
+//! Soldiers: how many a town keeps, who serves, and which walls they stand on. What they do to
+//! intruders is in `combat`.
 
 use bevy::math::IVec2;
 use bevy::platform::collections::HashSet;
@@ -63,7 +64,12 @@ impl Settlement {
                 let next = (0..self.villagers.len())
                     .filter(|&i| {
                         let v = &self.villagers[i];
-                        v.team == team && v.soldier != enlist
+                        // Whoever holds a load or has promised work finishes that first.
+                        let free = matches!(
+                            v.activity,
+                            Activity::Idle | Activity::Wander | Activity::Gather { .. }
+                        );
+                        v.team == team && v.soldier != enlist && (free || !enlist)
                     })
                     .min_by_key(|&i| match self.villagers[i].activity {
                         Activity::Idle | Activity::Wander | Activity::Patrol => 0,
@@ -79,15 +85,14 @@ impl Settlement {
         }
     }
 
-    /// Stops someone who is doing a thing that can wait. Anyone who holds a load or has promised
-    /// work finishes that first.
+    /// Stops someone who is doing a thing that can wait.
     pub(super) fn call_off(&mut self, i: usize) {
         match self.villagers[i].activity {
             Activity::Gather { deposit } => {
                 let d = &mut self.world.deposits[deposit];
                 d.claimed = d.claimed.saturating_sub(1);
             }
-            Activity::Wander | Activity::Patrol => {}
+            Activity::Wander | Activity::Patrol | Activity::Attack { .. } => {}
             _ => return,
         }
         self.villagers[i].drop_everything();
@@ -110,7 +115,8 @@ impl Settlement {
         }
     }
 
-    /// Spots on top of the finished walls nearest the front line, the nearest first. With no rival
+    /// Spots on top of the finished walls nearest the front line, the nearest first. Only walls on
+    /// the team's own side count, because soldiers never cross the line. With no rival
     /// there is no line, and every wall is as good as another.
     fn find_posts(&self, team: TeamId, line: &[IVec2]) -> Vec<Post> {
         let old: HashSet<IVec2> = self.teams[team].posts.iter().map(|p| p.at).collect();
@@ -127,6 +133,7 @@ impl Settlement {
             if self.blueprint.sites[site].team != team
                 || !standing
                 || !(finished || old.contains(&c))
+                || self.is_over_the_line(team, c)
             {
                 continue;
             }
@@ -170,6 +177,7 @@ impl Settlement {
             .filter(|c| {
                 !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
                     && self.world.walk(*c).kind != WalkKind::Obstacle
+                    && !self.is_over_the_line(team, *c)
             })
             .min_by_key(|c| {
                 let outside = from_hearth(*c) >= from_hearth(at);
@@ -200,8 +208,7 @@ impl Settlement {
         let pause = 1.0 + self.rng.unit() * 2.0;
         if let Some(post) = post {
             self.villagers[i].stand_guard(post.watch, pause);
-            if me != post.at {
-                self.send(i, post.foot, 0);
+            if me != post.at && (self.send(i, post.foot, 0) || me == post.foot) {
                 self.villagers[i].climb(stroke(post.foot, post.at).skip(1));
             }
             return;

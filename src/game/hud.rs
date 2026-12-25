@@ -451,6 +451,10 @@ fn show_settings(
     if t.teams.len() > RIVAL {
         line += &format!("\nRival: {}", summary(t, RIVAL));
         line += &format!("\nYou hold {}% of the land", t.plan.front.share());
+        let (ours, theirs) = (t.teams[PLAYER].lost, t.teams[RIVAL].lost);
+        if ours + theirs > 0 {
+            line += &format!("\nKilled: {ours} of yours, {theirs} of theirs");
+        }
     }
     if let Some(report) = t.fire_report() {
         line += &format!("\n{report}");

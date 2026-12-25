@@ -5,6 +5,7 @@
 //! tests can run hours of play in seconds.
 
 pub mod blueprint;
+mod combat;
 pub mod farm;
 pub mod fire;
 pub mod front;
@@ -118,6 +119,8 @@ pub struct Team {
     pub posts: Vec<Post>,
     /// Food brought in since the start of the year.
     pub harvested: u32,
+    /// People killed by the other town's soldiers.
+    pub lost: u32,
     /// Shares of material brought back from old buildings that do not make a whole unit yet.
     salvage: Stock,
     /// Part of a unit of food that has been eaten already.
@@ -144,6 +147,7 @@ impl Team {
             soldier_share: 0,
             posts: Vec::new(),
             harvested: 0,
+            lost: 0,
             salvage: Stock::default(),
             eaten: 0.0,
             piles: Vec::new(),
@@ -161,7 +165,7 @@ pub struct Settlement {
     pub blueprint: Blueprint,
     /// The player's town, then the rival's if there is one.
     pub teams: Vec<Team>,
-    /// Everyone on the map, whichever team they belong to.
+    /// Everyone on the map, whichever team they belong to, in order of their ids.
     pub villagers: Vec<Villager>,
     pub fields: Fields,
     pub fires: Fires,
@@ -177,6 +181,10 @@ pub struct Settlement {
     replan: bool,
     since_replan: f32,
     until_inspection: f32,
+    until_look: f32,
+    next_id: u32,
+    /// Who was killed during this step.
+    dying: Vec<u32>,
     router: Router,
     rng: Rng,
 }
@@ -216,6 +224,9 @@ impl Settlement {
             replan: false,
             since_replan: 0.0,
             until_inspection: 0.0,
+            until_look: 0.0,
+            next_id: 0,
+            dying: Vec::new(),
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };
@@ -241,10 +252,16 @@ impl Settlement {
                 let angle = i as f32 / START_VILLAGERS as f32 * std::f32::consts::TAU;
                 let out = (bevy::math::Vec2::from_angle(angle) * 3.6).round();
                 let c = *hearth + out.as_ivec2();
-                s.villagers.push(Villager::new(&s.world, team, c, i as u32));
+                s.add_villager(team, c, i as u32);
             }
         }
         s
+    }
+
+    fn add_villager(&mut self, team: TeamId, c: IVec2, look: u32) {
+        let v = Villager::new(&self.world, self.next_id, team, c, look);
+        self.next_id += 1;
+        self.villagers.push(v);
     }
 
     /// Paints with a team's brush, and says whether the plan changed. The rules catch up on the
@@ -271,9 +288,11 @@ impl Settlement {
         }
         self.tick_posts();
         self.muster();
+        self.tick_combat();
         for i in 0..self.villagers.len() {
             self.tick_villager(i);
         }
+        self.bury();
         self.show_stock();
         self.tick_fires();
         self.tick_fields();
