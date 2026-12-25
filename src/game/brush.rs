@@ -179,8 +179,8 @@ fn show_preview(
     *shown = wanted;
     let mesh = wanted.and_then(|(c, tool, size)| {
         let cells = stamp(c, size).into_iter().map(|q| {
-            // Ground past the front line, or too close to the other team's, cannot be painted.
-            if town.0.plan.is_open_to(PLAYER, q) {
+            // Ground too close to the other team's cannot be painted.
+            if town.0.plan.takes_brush(PLAYER, tool, q) {
                 (q, colour(tool), 0.55)
             } else {
                 (q, Color::BLACK, 0.35)

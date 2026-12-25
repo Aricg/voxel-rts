@@ -24,6 +24,9 @@ const LOW_STOCK: u32 = 20;
 /// Large sites have room for more builders at once.
 const FEWEST_BUILDERS: usize = 4;
 const CELLS_PER_BUILDER: usize = 30;
+/// Builders bring one load for each stretch of this many voxels between the yard and the site.
+const VOXELS_PER_EXTRA_LOAD: i32 = 40;
+const MOST_LOADS: i32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Activity {
@@ -374,31 +377,45 @@ impl Settlement {
             });
         let Some(w) = best else { return false };
 
-        let first = self.work[w].edits[0];
-        let material = first.voxel.material();
-        let mut edits = VecDeque::new();
+        // Usually that is a single run of one material. A trip to a far site takes several runs, with
+        // whatever each of them needs.
         let load = self.voxels_per_load(w);
-        while edits.len() < load {
-            match self.work[w].edits.front() {
-                Some(e) if e.voxel.material() == material => {
-                    edits.extend(self.work[w].edits.pop_front());
-                }
-                _ => break,
+        let most = load * self.loads_per_trip(w);
+        let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
+        let mut edits: VecDeque<Edit> = VecDeque::new();
+        let mut fetch = None;
+        while let Some(e) = self.work[w].edits.front() {
+            let material = e.voxel.material();
+            let stock = &mut self.teams[team].stock;
+            if edits.len() >= most || material.is_some_and(|m| stock.of(m) <= spare) {
+                break;
             }
-        }
-        if material.is_some() {
-            // Split the unit so that the shares of all voxels add up to exactly one.
-            let n = edits.len() as u32;
-            for (k, e) in (0..).zip(&mut edits) {
-                e.cost = SHARES * (k + 1) / n - SHARES * k / n;
+            let mut run = Vec::new();
+            while run.len() < load.min(most - edits.len())
+                && let Some(e) = self.work[w].edits.front()
+                && e.voxel.material() == material
+            {
+                run.extend(self.work[w].edits.pop_front());
+            }
+            if let Some(m) = material {
+                *stock.of_mut(m) -= 1;
+                fetch = fetch.or(material);
+                // Split the unit so that the shares of all voxels add up to exactly one.
+                let n = run.len() as u32;
+                for (k, e) in (0..).zip(&mut run) {
+                    e.cost = SHARES * (k + 1) / n - SHARES * k / n;
+                }
+            }
+            edits.extend(run);
+            if most == load {
+                break;
             }
         }
         self.revision += 1;
         self.villagers[i].edits = edits;
-        match material {
-            Some(m) => {
-                *self.teams[team].stock.of_mut(m) -= 1;
-                self.villagers[i].activity = Activity::Fetch { material: m };
+        match fetch {
+            Some(material) => {
+                self.villagers[i].activity = Activity::Fetch { material };
                 let yard = self.nearest_yard(i);
                 self.send(i, yard, 2);
             }
@@ -411,6 +428,16 @@ impl Settlement {
     pub(super) fn voxels_per_load(&self, w: usize) -> usize {
         // Rough stone goes further than carpentry.
         VOXELS_PER_LOAD * if self.is_wall(w) { 2 } else { 1 }
+    }
+
+    /// How many loads a builder brings to a site at once: more if it is far from every yard, or
+    /// most of the time would go into walking.
+    fn loads_per_trip(&self, w: usize) -> usize {
+        let (team, site) = (self.work[w].team, self.work[w].middle);
+        let far = |c: IVec2| (c - site).length_squared();
+        let nearest = self.pile_cells(team).map(far).min();
+        let nearest = nearest.unwrap_or_else(|| far(self.teams[team].hearth));
+        (nearest.isqrt() / VOXELS_PER_EXTRA_LOAD).clamp(1, MOST_LOADS) as usize
     }
 
     pub(super) fn is_wall(&self, w: usize) -> bool {

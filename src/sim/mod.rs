@@ -253,7 +253,7 @@ impl Settlement {
     pub fn paint(&mut self, team: TeamId, tool: Tool, centre: IVec2, size: i32) -> bool {
         let mut cells = plan::stamp(centre, size);
         if tool == Tool::Fire {
-            cells.retain(|c| self.plan.is_open_to(team, *c));
+            cells.retain(|c| self.plan.takes_brush(team, tool, *c));
             self.set_alight(&cells);
             return false;
         }

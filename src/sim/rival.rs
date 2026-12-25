@@ -2,6 +2,7 @@
 //!
 //! The rival has no powers of its own. It paints through [`Settlement::paint`], exactly as the
 //! player's brush does, and its villagers and its town's own growth work just like the player's.
+//! It may build past the front line as the player may, but it looks for room on its own side.
 
 use bevy::math::{IVec2, ivec2};
 
@@ -87,7 +88,7 @@ impl Settlement {
             let c = from + way * *i;
             in_map(c)
                 && !self.world.is_water(c)
-                && self.plan.is_open_to(team, c)
+                && self.plan.is_home_ground(team, c)
                 && (self.world.ground(c) - self.world.ground(c - way)).abs() <= 1
         };
         (1..=FIRST_STREET).take_while(fits).count() as i32

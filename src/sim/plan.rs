@@ -98,13 +98,27 @@ impl Plan {
         owner.map(TeamId::from)
     }
 
-    /// Whether a team may paint here: on its own side of the front line, or on ground it painted
-    /// before the line moved, and never on or right next to another team's ground.
+    /// Whether a team may build here: on either side of the front line, but never on or right next
+    /// to another team's ground.
     pub fn is_open_to(&self, team: TeamId, c: IVec2) -> bool {
-        let ours = self.front.side(c).is_none_or(|t| t == team) || self.owner(c) == Some(team);
-        ours && stamp(c, BORDER * 2 + 1)
+        stamp(c, BORDER * 2 + 1)
             .into_iter()
             .all(|q| self.owner(q).is_none_or(|o| o == team))
+    }
+
+    /// Whether open ground is also on a team's own side of the front line, or was painted by that
+    /// team. Towns that grow by themselves stay on it, and so does the fire brush.
+    pub fn is_home_ground(&self, team: TeamId, c: IVec2) -> bool {
+        let ours = self.front.side(c).is_none_or(|t| t == team) || self.owner(c) == Some(team);
+        ours && self.is_open_to(team, c)
+    }
+
+    /// Whether a team's brush does anything here.
+    pub fn takes_brush(&self, team: TeamId, tool: Tool, c: IVec2) -> bool {
+        match tool {
+            Tool::Fire => self.is_home_ground(team, c),
+            _ => self.is_open_to(team, c),
+        }
     }
 
     /// Cells of one kind, in map order.
@@ -120,7 +134,7 @@ impl Plan {
     /// Whatever is painted last takes over from what was there, so a path dragged through a house
     /// cuts it in two. The one exception is a path and a wall that cross, which make a gate
     /// whichever came first. Only paths may cross water, where they become bridges. Nothing
-    /// changes where [`Plan::is_open_to`] says no.
+    /// changes where [`Plan::takes_brush`] says no.
     pub fn paint(&mut self, world: &World, team: TeamId, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {
@@ -128,7 +142,7 @@ impl Plan {
             if c.x < 4 || c.y < 4 || c.x >= super::SIZE.x - 4 || c.y >= super::SIZE.z - 4 {
                 continue;
             }
-            if !self.is_open_to(team, c) {
+            if !self.takes_brush(team, tool, c) {
                 continue;
             }
             let i = cell_index(c);

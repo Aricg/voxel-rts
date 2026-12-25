@@ -262,7 +262,7 @@ impl Settlement {
                 && c.y < super::SIZE.z - 6
                 && self.plan.get(*c) == Cell::Empty
                 && !self.plan.is_kept_clear(team, *c)
-                && self.plan.is_open_to(team, *c)
+                && self.plan.is_home_ground(team, *c)
                 && !self.world.is_water(*c)
                 // Towers stand a little outside the painted wall.
                 && !self.blueprint.parts.contains_key(&at(*c, self.world.ground(*c) + 2))

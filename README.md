@@ -87,9 +87,13 @@ nobody to fight yet, and the rival keeps none.
 You lead the blue town in the west and the computer leads the red one in the east. Each has its own
 villagers, stores and buildings, and both cut the same trees and boulders.
 
-Each town can only paint on its own side of the front line, and never within four voxels of the
-other's ground. The brush preview turns dark where you cannot paint. The fire brush does not work
-there either, but the wind may still carry a fire across.
+You can build on either side of the front line, but never within four voxels of the other town's
+ground. The brush preview turns dark where you cannot paint. The fire brush only works on your own
+side and on ground you painted, but the wind may still carry a fire across. Towns that grow by
+themselves, the rival's included, look for room on their own side.
+
+To a site far from any yard, builders bring up to five loads at once, wood and stone together, so
+they do not cross the map for every voxel.
 
 The rival paints with the same brushes as you. Every six seconds it follows the first of these rules
 that applies:
@@ -113,7 +117,7 @@ each town's pull gives every spot on the map to the stronger one.
 
 So the line moves about once a second as buildings go up, burn or come down. Plans, paths, fields,
 stores and people do not count. Ground you painted before the line passed over it stays yours, and
-your people still finish and repair what is there, but you cannot add to it.
+your people still finish and repair what is there.
 
 ## The year
 

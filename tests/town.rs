@@ -729,11 +729,33 @@ fn neither_team_can_paint_on_or_against_the_others_ground() {
     }
     t.paint(PLAYER, Tool::Fire, c, 15);
     assert!(t.fires.is_empty());
-    // Open ground on the rival's side of the front line is the rival's as well.
-    let open = c - ivec2(20, 0);
-    assert!(!t.paint(PLAYER, Tool::Path, open, 1));
-    assert!(t.paint(RIVAL, Tool::Path, open, 1));
-    assert_eq!(t.plan.owner(open), Some(RIVAL));
+}
+
+#[test]
+fn a_growing_town_builds_a_home_on_the_rivals_side() {
+    let mut t = rivals();
+    t.teams[PLAYER].growing = true;
+    t.paint(PLAYER, Tool::Home, t.teams[PLAYER].hearth + ivec2(0, 20), 9);
+    let there = t.teams[RIVAL].hearth - ivec2(34, 0);
+    assert_eq!(t.plan.front.side(there), Some(RIVAL));
+    assert!(!t.plan.takes_brush(PLAYER, Tool::Fire, there));
+    assert!(t.paint(PLAYER, Tool::Home, there, 9));
+    assert_eq!(t.plan.owner(there), Some(PLAYER));
+    let is_built = |t: &Settlement| {
+        t.homes_of(PLAYER).any(|(_, s)| {
+            let mut parts = t.blueprint.parts.iter();
+            s.cells.contains(&there)
+                && parts.all(|(at, p)| {
+                    !s.cells.contains(&ivec2(at.x, at.z)) || t.world.get(*at) == p.voxel
+                })
+        })
+    };
+    let mut seconds = 0;
+    while !is_built(&t) && seconds < 600 {
+        run(&mut t, 1.0);
+        seconds += 1;
+    }
+    assert!(is_built(&t));
 }
 
 /// How far east the player's side reaches, level with the hearths.
@@ -802,7 +824,6 @@ fn a_town_keeps_ground_that_the_front_line_has_passed() {
     }
     assert_eq!(t.plan.front.side(edge), Some(RIVAL));
     assert_eq!(t.plan.owner(edge), Some(PLAYER));
-    assert!(!t.paint(PLAYER, Tool::Path, edge + ivec2(1, 0), 1));
     assert!(!t.paint(RIVAL, Tool::Path, edge + ivec2(1, 0), 1));
     assert!(t.paint(PLAYER, Tool::Erase, edge, 1));
 }
