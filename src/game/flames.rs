@@ -4,6 +4,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::mesher::{MeshParts, cube, linear};
+use super::overlay::{blank, show};
 use super::{Clock, Town};
 use crate::sim::hash;
 
@@ -22,7 +23,11 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, draw);
 }
 
-fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn setup(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
     let glow = StandardMaterial {
         base_color: Color::WHITE,
         unlit: true,
@@ -33,14 +38,17 @@ fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>
         ..glow.clone()
     };
     let still = Transform::default();
+    let nothing = meshes.add(blank());
     commands.spawn((
         Flames,
+        Mesh3d(nothing.clone()),
         MeshMaterial3d(materials.add(glow)),
         still,
         NotShadowCaster,
     ));
     commands.spawn((
         Smoke,
+        Mesh3d(nothing),
         MeshMaterial3d(materials.add(haze)),
         still,
         NotShadowCaster,
@@ -59,8 +67,9 @@ fn draw(
     let town = &town.0;
     if town.fires.is_empty() {
         if std::mem::take(&mut *shown) {
-            commands.entity(*flames).remove::<Mesh3d>();
-            commands.entity(*smoke).remove::<Mesh3d>();
+            for entity in [*flames, *smoke] {
+                show(&mut commands, &mut meshes, entity, None);
+            }
         }
         return;
     }
@@ -94,12 +103,7 @@ fn draw(
         }
     }
     for (entity, parts) in [(*flames, fire), (*smoke, haze)] {
-        if parts.is_empty() {
-            commands.entity(entity).remove::<Mesh3d>();
-        } else {
-            commands
-                .entity(entity)
-                .insert(Mesh3d(meshes.add(parts.build())));
-        }
+        let mesh = (!parts.is_empty()).then(|| parts.build());
+        show(&mut commands, &mut meshes, entity, mesh);
     }
 }

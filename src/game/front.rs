@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 
 use super::Town;
-use super::overlay::{self, Throughs, sheet};
+use super::overlay::{self, Inks, sheet};
 use crate::sim::plan::stamp;
 use crate::sim::world::{CELLS, cell_index, in_map};
 use crate::sim::{PLAYER, all_cells};
@@ -23,12 +23,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, draw);
 }
 
-fn setup(
-    mut commands: Commands,
-    mut solid: ResMut<Assets<StandardMaterial>>,
-    mut through: Throughs,
-) {
-    overlay::spawn(&mut commands, Line, 1.0, &mut solid, &mut through);
+fn setup(mut commands: Commands, mut inks: Inks) {
+    overlay::spawn(&mut commands, &mut inks, Line, 1.0);
 }
 
 fn draw(
@@ -77,8 +73,6 @@ fn draw(
         let colour = if side == Some(PLAYER) { BLUE } else { RED };
         Some((c, colour, 0.45 * (1.0 - far / FADE)))
     });
-    match sheet(&town.0.world, cells) {
-        Some(mesh) => commands.entity(*line).insert(Mesh3d(meshes.add(mesh))),
-        None => commands.entity(*line).remove::<Mesh3d>(),
-    };
+    let mesh = sheet(&town.0.world, cells);
+    overlay::show(&mut commands, &mut meshes, *line, mesh);
 }

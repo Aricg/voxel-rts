@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use super::Town;
 use super::mesher::MeshParts;
-use super::overlay::{self, LIFT, Throughs, colour};
+use super::overlay::{self, Inks, LIFT, colour};
 use crate::sim::PLAYER;
 use crate::sim::plan::{Tool, stamp};
 
@@ -15,12 +15,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup).add_systems(Update, draw);
 }
 
-fn setup(
-    mut commands: Commands,
-    mut solid: ResMut<Assets<StandardMaterial>>,
-    mut through: Throughs,
-) {
-    overlay::spawn(&mut commands, Paint, 30.0, &mut solid, &mut through);
+fn setup(mut commands: Commands, mut inks: Inks) {
+    overlay::spawn(&mut commands, &mut inks, Paint, 30.0);
 }
 
 /// Solid red on every painted cell, with a glow around it that shows past whoever stands there. It
@@ -58,12 +54,7 @@ fn draw(
     for (c, floor) in glow {
         lay(c, floor, LIFT + 0.03, 0.85);
     }
-    if out.is_empty() {
-        commands.entity(*paint).remove::<Mesh3d>();
-    } else {
-        commands
-            .entity(*paint)
-            .insert(Mesh3d(meshes.add(out.build())));
-    }
+    let mesh = (!out.is_empty()).then(|| out.build());
+    overlay::show(&mut commands, &mut meshes, *paint, mesh);
     *shown = spots;
 }

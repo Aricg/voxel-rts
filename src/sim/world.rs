@@ -201,6 +201,22 @@ impl World {
         self.ground(c).max(WATER)
     }
 
+    /// Y of the ground, or of the floor or unfinished wall that is built on it so far. Trees,
+    /// boulders and small things do not count.
+    pub fn top(&self, c: IVec2) -> i32 {
+        use Voxel::*;
+        let Walk { floor, kind } = self.walk(c);
+        let grown = matches!(
+            self.get(ivec3(c.x, floor as i32, c.y)),
+            Trunk | Branch | Leaves | Needles
+        );
+        if grown || kind == WalkKind::Obstacle {
+            self.surface(c)
+        } else {
+            self.surface(c).max(floor as i32)
+        }
+    }
+
     /// The voxel that belongs here if nobody builds anything.
     pub fn natural(&self, p: IVec3) -> Voxel {
         let g = self.ground(p.xz());

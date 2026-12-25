@@ -1,6 +1,7 @@
 //! Paint drawn over the ground. It lies on top of any snow, and shines faintly through whatever
 //! stands in front of it, so nothing on the map can hide it.
 
+use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{
@@ -63,14 +64,16 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+/// What [`spawn`] adds to.
+#[derive(SystemParam)]
+pub struct Inks<'w> {
+    solid: ResMut<'w, Assets<StandardMaterial>>,
+    through: ResMut<'w, Assets<ThroughMaterial>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+}
+
 /// Spawns an empty sheet of paint. Those with a higher `order` are drawn over the others.
-pub fn spawn(
-    commands: &mut Commands,
-    marker: impl Component,
-    order: f32,
-    solid: &mut Assets<StandardMaterial>,
-    through: &mut Assets<ThroughMaterial>,
-) {
+pub fn spawn(commands: &mut Commands, inks: &mut Inks, marker: impl Component, order: f32) {
     let paint = |alpha: f32| StandardMaterial {
         base_color: Color::WHITE.with_alpha(alpha),
         alpha_mode: AlphaMode::Blend,
@@ -79,17 +82,19 @@ pub fn spawn(
         depth_bias: order,
         ..default()
     };
+    let blank = inks.meshes.add(blank());
     commands
         .spawn((
             marker,
-            MeshMaterial3d(solid.add(paint(1.0))),
+            Mesh3d(blank.clone()),
+            MeshMaterial3d(inks.solid.add(paint(1.0))),
             Transform::default(),
-            Visibility::default(),
             NotShadowCaster,
         ))
         .with_child((
             Faint,
-            MeshMaterial3d(through.add(ThroughMaterial {
+            Mesh3d(blank),
+            MeshMaterial3d(inks.through.add(ThroughMaterial {
                 base: paint(THROUGH),
                 extension: Through {},
             })),
@@ -98,23 +103,35 @@ pub fn spawn(
         ));
 }
 
-/// The materials that [`spawn`] adds to.
-pub type Throughs<'w> = ResMut<'w, Assets<ThroughMaterial>>;
+/// Stands in for a mesh while there is nothing to draw. Bevy 0.20 does not draw an entity any more
+/// once its mesh was taken away, even if it gets another, so whatever comes and goes keeps this one.
+pub fn blank() -> Mesh {
+    let mut out = MeshParts::default();
+    let speck = 0.001;
+    let below = vec3(0.0, -10.0, 0.0);
+    out.quad(below, Vec3::Z * speck, Vec3::X * speck, [[0.0; 4]; 4]);
+    out.build()
+}
+
+/// Changes what an entity draws, which may be nothing.
+pub fn show(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    entity: Entity,
+    mesh: Option<Mesh>,
+) {
+    let mesh = meshes.add(mesh.unwrap_or_else(blank));
+    commands.entity(entity).insert(Mesh3d(mesh));
+}
 
 fn copy_meshes(
-    mut commands: Commands,
-    faint: Query<(Entity, &ChildOf, Option<&Mesh3d>), With<Faint>>,
-    sheets: Query<Option<&Mesh3d>>,
+    sheets: Query<&Mesh3d, (Changed<Mesh3d>, Without<Faint>)>,
+    mut faint: Query<(&ChildOf, &mut Mesh3d), With<Faint>>,
 ) {
-    for (entity, parent, shown) in &faint {
-        let wanted = sheets.get(parent.parent()).ok().flatten();
-        if shown.map(|m| &m.0) == wanted.map(|m| &m.0) {
-            continue;
+    for (parent, mut mesh) in &mut faint {
+        if let Ok(shown) = sheets.get(parent.parent()) {
+            mesh.0 = shown.0.clone();
         }
-        match wanted {
-            Some(mesh) => commands.entity(entity).insert(mesh.clone()),
-            None => commands.entity(entity).remove::<Mesh3d>(),
-        };
     }
 }
 
@@ -135,18 +152,20 @@ pub fn colour(tool: Tool) -> Color {
 pub fn sheet(world: &World, cells: impl Iterator<Item = (IVec2, Color, f32)>) -> Option<Mesh> {
     let mut out = MeshParts::default();
     for (c, colour, alpha) in cells {
-        square(&mut out, world, c, Vec2::ZERO, Vec2::ONE, colour, alpha);
+        let y = world.surface(c);
+        square(&mut out, c, y, Vec2::ZERO, Vec2::ONE, colour, alpha);
     }
     (!out.is_empty()).then(|| out.build())
 }
 
-/// The same, with a line around every area of one colour. The line is what sets paint apart from
+/// The same on top of what is built so far, with a line around every area of one colour. The line is what sets paint apart from
 /// ground that happens to look like it.
 pub fn outlined(world: &World, cells: &[(IVec2, Color, f32)], line: Color) -> Option<Mesh> {
     let mut out = MeshParts::default();
     let colours: HashMap<IVec2, Color> = cells.iter().map(|(c, colour, _)| (*c, *colour)).collect();
     for &(c, colour, alpha) in cells {
-        square(&mut out, world, c, Vec2::ZERO, Vec2::ONE, colour, alpha);
+        let y = world.top(c);
+        square(&mut out, c, y, Vec2::ZERO, Vec2::ONE, colour, alpha);
         for (side, lo, size) in [
             (IVec2::NEG_X, Vec2::ZERO, vec2(EDGE, 1.0)),
             (IVec2::X, vec2(1.0 - EDGE, 0.0), vec2(EDGE, 1.0)),
@@ -154,24 +173,15 @@ pub fn outlined(world: &World, cells: &[(IVec2, Color, f32)], line: Color) -> Op
             (IVec2::Y, vec2(0.0, 1.0 - EDGE), vec2(1.0, EDGE)),
         ] {
             if colours.get(&(c + side)) != Some(&colour) {
-                square(&mut out, world, c, lo, size, line, 0.9);
+                square(&mut out, c, y, lo, size, line, 0.9);
             }
         }
     }
     (!out.is_empty()).then(|| out.build())
 }
 
-fn square(
-    out: &mut MeshParts,
-    world: &World,
-    c: IVec2,
-    lo: Vec2,
-    size: Vec2,
-    colour: Color,
-    alpha: f32,
-) {
-    let y = world.surface(c) as f32 + LIFT;
+fn square(out: &mut MeshParts, c: IVec2, y: i32, lo: Vec2, size: Vec2, colour: Color, alpha: f32) {
     let ink = colour.with_alpha(alpha).to_linear().to_f32_array();
-    let corner = vec3(c.x as f32 + lo.x, y, c.y as f32 + lo.y);
+    let corner = vec3(c.x as f32 + lo.x, y as f32 + LIFT, c.y as f32 + lo.y);
     out.quad(corner, Vec3::Z * size.y, Vec3::X * size.x, [ink; 4]);
 }

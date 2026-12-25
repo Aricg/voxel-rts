@@ -4,13 +4,15 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use super::Town;
-use super::overlay::{self, Throughs, colour, outlined};
+use super::overlay::{self, Inks, colour, outlined};
 use crate::sim::PLAYER;
 use crate::sim::plan::{Cell, Tool, stamp, stroke};
 use crate::sim::world::{World, in_map};
 
 /// Where the brush does nothing.
 const REFUSED: Color = Color::srgb(0.05, 0.05, 0.07);
+/// How often the tint catches up with what has been built.
+const SECONDS_BETWEEN_LOOKS: f32 = 0.25;
 /// The line around paint that waits to be built.
 const OUTLINE: Color = Color::srgb(0.10, 0.09, 0.14);
 
@@ -58,13 +60,9 @@ pub fn plugin(app: &mut App) {
     .add_systems(Update, (aim, paint, show_preview, show_unfinished).chain());
 }
 
-fn setup(
-    mut commands: Commands,
-    mut solid: ResMut<Assets<StandardMaterial>>,
-    mut through: Throughs,
-) {
-    overlay::spawn(&mut commands, Ghost, 10.0, &mut solid, &mut through);
-    overlay::spawn(&mut commands, Preview, 50.0, &mut solid, &mut through);
+fn setup(mut commands: Commands, mut inks: Inks) {
+    overlay::spawn(&mut commands, &mut inks, Ghost, 10.0);
+    overlay::spawn(&mut commands, &mut inks, Preview, 50.0);
 }
 
 /// Steps along a ray until it dips under the natural ground. Trees and roofs are ignored, so a
@@ -178,24 +176,26 @@ fn show_preview(
             .collect();
         outlined(&town.0.world, &cells, Color::WHITE)
     });
-    match mesh {
-        Some(mesh) => commands.entity(*preview).insert(Mesh3d(meshes.add(mesh))),
-        None => commands.entity(*preview).remove::<Mesh3d>(),
-    };
+    overlay::show(&mut commands, &mut meshes, *preview, mesh);
 }
 
 /// Tints ground the player painted that villagers have not finished yet.
 fn show_unfinished(
     mut commands: Commands,
     town: Res<Town>,
+    time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     ghost: Single<Entity, With<Ghost>>,
-    mut shown: Local<u64>,
+    mut seen: Local<(u64, f32)>,
+    mut shown: Local<Vec<(IVec2, i32, Tool)>>,
 ) {
-    if *shown == town.0.revision {
+    // New paint shows at once. The rest follows the builders, who put down voxels all the time.
+    let (revision, since) = &mut *seen;
+    *since += time.delta_secs();
+    if *revision == town.0.revision && *since < SECONDS_BETWEEN_LOOKS {
         return;
     }
-    *shown = town.0.revision;
+    (*revision, *since) = (town.0.revision, 0.0);
     let cells = town.0.unfinished_cells(PLAYER).into_iter();
     let cells = cells.filter_map(|c| {
         let tool = match town.0.plan.get(c) {
@@ -206,11 +206,18 @@ fn show_unfinished(
             Cell::Wall | Cell::Gate => Tool::Wall,
             Cell::Empty => return None,
         };
-        Some((c, colour(tool), 0.7))
+        Some((c, town.0.world.top(c), tool))
     });
-    let cells: Vec<(IVec2, Color, f32)> = cells.collect();
-    match outlined(&town.0.world, &cells, OUTLINE) {
-        Some(mesh) => commands.entity(*ghost).insert(Mesh3d(meshes.add(mesh))),
-        None => commands.entity(*ghost).remove::<Mesh3d>(),
-    };
+    let mut cells: Vec<(IVec2, i32, Tool)> = cells.collect();
+    cells.sort_unstable_by_key(|(c, ..)| (c.y, c.x));
+    if *shown == cells {
+        return;
+    }
+    let tinted: Vec<(IVec2, Color, f32)> = cells
+        .iter()
+        .map(|(c, _, tool)| (*c, colour(*tool), 0.7))
+        .collect();
+    let mesh = outlined(&town.0.world, &tinted, OUTLINE);
+    overlay::show(&mut commands, &mut meshes, *ghost, mesh);
+    *shown = cells;
 }
