@@ -6,6 +6,7 @@ mod hud;
 pub mod mesher;
 mod options;
 mod people;
+mod seasons;
 mod terrain;
 
 use bevy::prelude::*;
@@ -73,6 +74,7 @@ pub fn run() -> AppExit {
         .add_plugins((
             camera::plugin,
             terrain::plugin,
+            seasons::plugin,
             people::plugin,
             brush::plugin,
             hud::plugin,

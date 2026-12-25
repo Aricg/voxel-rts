@@ -31,6 +31,12 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Space, F | Pause, change speed |
 | G | Turn the town's own growth on or off |
 
+## The year
+
+A season lasts two minutes and the game starts in early spring. Crops are sown from the thaw until
+midsummer and stop growing in winter, trees grow back outside winter, and snow slows everyone down
+except on paths.
+
 ## Things to try
 
 - Paint two homes close together, then paint across the gap. They become one building.
@@ -48,6 +54,7 @@ The first build compiles the engine and takes several minutes. Later builds take
 | `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
 | `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
 | `src/sim/farm.rs` | Crops and field work |
+| `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
 | `src/sim/growth.rs` | How the town spreads by itself |
 | `src/game/` | Window, camera, brush, meshes and toolbar |

@@ -12,6 +12,7 @@ pub enum Voxel {
     Water,
     // Resources
     Trunk,
+    Branch,
     Leaves,
     Needles,
     Boulder,
@@ -141,7 +142,7 @@ impl Voxel {
             Sand => [214, 194, 140],
             Rock => [136, 136, 138],
             Water => [74, 142, 178],
-            Trunk => [104, 76, 52],
+            Trunk | Branch => [104, 76, 52],
             Leaves => [84, 138, 62],
             Needles => [52, 104, 74],
             Boulder => [152, 150, 148],

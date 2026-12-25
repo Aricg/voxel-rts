@@ -5,14 +5,22 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use super::Town;
-use super::mesher::mesh_chunk;
+use super::mesher::{Layer, mesh_chunk};
+use super::seasons::Look;
 use crate::sim::world::CHUNK;
 
 #[derive(Resource, Default)]
 struct Chunks {
-    entities: HashMap<IVec3, Entity>,
-    material: Handle<StandardMaterial>,
+    entities: HashMap<(IVec3, Layer), Entity>,
 }
+
+/// The material of each layer.
+#[derive(Resource)]
+pub struct LayerMaterials(pub [Handle<StandardMaterial>; 4]);
+
+/// Which layer of a chunk an entity draws.
+#[derive(Component)]
+pub struct ChunkLayer(pub Layer);
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Chunks>()
@@ -26,17 +34,29 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, refresh_chunks);
 }
 
-fn setup(
-    mut commands: Commands,
-    mut chunks: ResMut<Chunks>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    chunks.material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.95,
-        reflectance: 0.12,
-        ..default()
-    });
+fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+    commands.insert_resource(LayerMaterials(Layer::ALL.map(|layer| {
+        let matte = StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.95,
+            reflectance: 0.12,
+            ..default()
+        };
+        materials.add(match layer {
+            Layer::Plain | Layer::Grass => matte,
+            Layer::Snow => StandardMaterial {
+                alpha_mode: AlphaMode::Mask(0.5),
+                ..matte
+            },
+            // While leaves are falling, the inside of the far ones shows through the gaps.
+            Layer::Leaves => StandardMaterial {
+                alpha_mode: AlphaMode::Mask(0.5),
+                cull_mode: None,
+                double_sided: true,
+                ..matte
+            },
+        })
+    })));
     // A warm late-morning sun, low enough for walls and trees to throw long shadows.
     commands.spawn((
         DirectionalLight {
@@ -61,29 +81,35 @@ fn refresh_chunks(
     mut town: ResMut<Town>,
     mut chunks: ResMut<Chunks>,
     mut meshes: ResMut<Assets<Mesh>>,
+    materials: Res<LayerMaterials>,
+    look: Res<Look>,
 ) {
     for c in town.0.world.take_dirty() {
-        let parts = mesh_chunk(&town.0.world, c);
-        if parts.is_empty() {
-            if let Some(e) = chunks.entities.remove(&c) {
-                commands.entity(e).despawn();
+        for (layer, parts) in Layer::ALL.into_iter().zip(mesh_chunk(&town.0.world, c)) {
+            let key = (c, layer);
+            if parts.is_empty() {
+                if let Some(e) = chunks.entities.remove(&key) {
+                    commands.entity(e).despawn();
+                }
+                continue;
             }
-            continue;
-        }
-        let mesh = Mesh3d(meshes.add(parts.build()));
-        match chunks.entities.get(&c) {
-            Some(e) => {
-                commands.entity(*e).insert(mesh);
-            }
-            None => {
-                let entity = commands
-                    .spawn((
-                        mesh,
-                        MeshMaterial3d(chunks.material.clone()),
-                        Transform::from_translation((c * CHUNK).as_vec3()),
-                    ))
-                    .id();
-                chunks.entities.insert(c, entity);
+            let mesh = Mesh3d(meshes.add(parts.build()));
+            match chunks.entities.get(&key) {
+                Some(e) => {
+                    commands.entity(*e).insert(mesh);
+                }
+                None => {
+                    let entity = commands
+                        .spawn((
+                            ChunkLayer(layer),
+                            mesh,
+                            MeshMaterial3d(materials.0[layer as usize].clone()),
+                            Transform::from_translation((c * CHUNK).as_vec3()),
+                            look.visibility(layer),
+                        ))
+                        .id();
+                    chunks.entities.insert(key, entity);
+                }
             }
         }
     }

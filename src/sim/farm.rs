@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use bevy::math::{IVec2, IVec3, ivec3};
 
 use super::rng::hash;
+use super::season::Season;
 use super::villager::Activity;
 use super::voxel::Voxel;
 use super::{STEP, Settlement};
@@ -118,11 +119,22 @@ impl Settlement {
             return;
         }
         self.fields.since_look = 0.0;
+        let today = self.calendar();
+        let thaw = today.season == Season::Spring && !today.is_sowing_time();
         for crop in self.fields.crops.values_mut() {
-            if let Growth::Growing(g) = crop.growth {
+            let lost = match crop.growth {
+                Growth::Bare => false,
+                // Frost takes what did not ripen in time, and the thaw takes the rest.
+                Growth::Growing(_) => today.season == Season::Winter,
+                Growth::Ripe => thaw,
+            };
+            if lost {
+                crop.growth = Growth::Bare;
+                self.world.set(crop.at(), Voxel::Air);
+            } else if let Growth::Growing(g) = crop.growth {
                 let c = crop.bed.cell;
                 let vigour = 0.9 + 0.2 * hash(c.x, c.y, 41);
-                let g = g + SECONDS_BETWEEN_LOOKS * vigour / RIPENS_AFTER;
+                let g = g + SECONDS_BETWEEN_LOOKS * today.crop_growth() * vigour / RIPENS_AFTER;
                 crop.growth = if g < 1.0 {
                     Growth::Growing(g)
                 } else {
@@ -144,6 +156,9 @@ impl Settlement {
 
     /// Claims a handful of neighbouring beds.
     pub(super) fn take_field_work(&mut self, i: usize) -> bool {
+        if !self.calendar().is_sowing_time() {
+            return false;
+        }
         let me = self.villagers[i].cell();
         let ready: Vec<IVec2> = self
             .fields
@@ -182,12 +197,13 @@ impl Settlement {
             return;
         }
         self.villagers[i].rows.pop_front();
+        let sowing = self.calendar().is_sowing_time();
         // The field may have been painted over in the meantime.
         let Some(crop) = self.fields.get_mut(c) else {
             return;
         };
         crop.claimed = false;
-        if crop.growth == Growth::Bare {
+        if crop.growth == Growth::Bare && sowing {
             crop.growth = Growth::Growing(0.0);
             let (at, voxel) = (crop.at(), crop.voxel());
             self.world.set(at, voxel);

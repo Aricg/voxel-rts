@@ -233,7 +233,9 @@ fn show_numbers(
         0 => "nothing left to build".into(),
         n => format!("{n} voxels to build"),
     };
-    let line = format!("{speed}, {growth}, brush {}, {work}", brush.size());
+    let today = t.calendar();
+    let date = format!("{}, year {}", today.season.name(), today.year);
+    let line = format!("{date}\n{speed}, {growth}, brush {}, {work}", brush.size());
     if settings.0 != line {
         settings.0 = line;
     }

@@ -9,6 +9,7 @@ mod growth;
 pub mod plan;
 mod rng;
 mod route;
+pub mod season;
 mod villager;
 pub mod voxel;
 pub mod world;
@@ -22,8 +23,9 @@ use blueprint::{Blueprint, Phase, SiteKind, cell_of};
 use farm::Fields;
 use plan::{Cell, Plan, Tool};
 use rng::Rng;
-pub use rng::hash;
+pub use rng::{fbm, hash};
 use route::Router;
+use season::Season;
 pub use villager::{Activity, Villager};
 use voxel::{Material, Voxel};
 pub use world::SIZE;
@@ -245,7 +247,7 @@ impl Settlement {
                 if let Some(&i) = site_at.get(&cell_of(*p)) {
                     // Leaves may hang over a path, but nothing may hang into a building.
                     let on_ground = p.y <= self.world.surface(p.xz()) + 1;
-                    let crown = matches!(v, Voxel::Leaves | Voxel::Needles);
+                    let crown = matches!(v, Voxel::Leaves | Voxel::Needles | Voxel::Branch);
                     let open_air = matches!(
                         self.blueprint.sites[i].kind,
                         SiteKind::Path | SiteKind::Garden
@@ -367,6 +369,9 @@ impl Settlement {
     }
 
     fn regrow_trees(&mut self) {
+        if self.calendar().season == Season::Winter {
+            return;
+        }
         for id in 0..self.world.deposits.len() {
             let d = &mut self.world.deposits[id];
             if d.loads > 0 || d.material != Material::Wood {
@@ -391,6 +396,6 @@ impl Settlement {
 fn is_growing(v: Voxel) -> bool {
     matches!(
         v,
-        Voxel::Trunk | Voxel::Leaves | Voxel::Needles | Voxel::Boulder
+        Voxel::Trunk | Voxel::Branch | Voxel::Leaves | Voxel::Needles | Voxel::Boulder
     )
 }

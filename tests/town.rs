@@ -4,6 +4,7 @@ use bevy::math::{IVec2, ivec2, ivec3};
 use voxel_rts::sim::blueprint::{Site, SiteKind};
 use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
+use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
 use voxel_rts::sim::{STEP, Settlement};
 
@@ -291,4 +292,42 @@ fn erasing_a_field_restores_the_meadow() {
             assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
         }
     }
+}
+
+/// Runs until a season begins.
+fn run_to(t: &mut Settlement, season: Season) {
+    for _ in 0..500 {
+        if t.calendar().season == season {
+            return;
+        }
+        run(t, 1.0);
+    }
+    panic!("{season:?} never came");
+}
+
+#[test]
+fn a_field_painted_in_autumn_waits_for_spring() {
+    let mut t = town();
+    run_to(&mut t, Season::Autumn);
+    drag(&mut t, Tool::Farm, 11, ivec2(-22, 0), ivec2(-22, 0));
+    finish(&mut t);
+    run_to(&mut t, Season::Winter);
+    run(&mut t, 60.0);
+    assert_eq!(t.calendar().snow(), 1.0);
+    assert!(t.fields.crops().all(|c| c.growth == Growth::Bare));
+    run_to(&mut t, Season::Spring);
+    assert_eq!(t.calendar().year, 2);
+    run(&mut t, 80.0);
+    assert!(t.fields.crops().all(|c| c.growth != Growth::Bare));
+}
+
+#[test]
+fn a_field_painted_by_midsummer_ripens_before_the_frost() {
+    let mut t = town();
+    run_to(&mut t, Season::Summer);
+    run(&mut t, 15.0);
+    drag(&mut t, Tool::Farm, 11, ivec2(-22, 0), ivec2(-22, 0));
+    run_to(&mut t, Season::Autumn);
+    run(&mut t, 110.0);
+    assert!(t.fields.crops().all(|c| c.growth == Growth::Ripe));
 }

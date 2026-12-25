@@ -108,7 +108,7 @@ impl Villager {
     }
 
     /// Moves along the route. Returns true once there is nowhere left to go.
-    fn walk(&mut self, world: &World) -> bool {
+    fn walk(&mut self, world: &World, pace: f32) -> bool {
         let Some(&next) = self.route.front() else {
             // Settle on to ground that was dug or filled underfoot.
             let y = world.walk(self.cell()).floor as f32 + 1.0;
@@ -119,7 +119,7 @@ impl Villager {
         let flat = vec2(goal.x - self.pos.x, goal.z - self.pos.z);
         let speed = match world.walk(self.cell()).kind {
             WalkKind::Path => PATH_SPEED,
-            WalkKind::Ground | WalkKind::Field => SPEED,
+            WalkKind::Ground | WalkKind::Field => SPEED * pace,
             WalkKind::Obstacle => SPEED * 0.5,
         };
         let step = speed * STEP;
@@ -151,10 +151,11 @@ fn foot(world: &World, c: IVec2) -> Vec3 {
 
 impl Settlement {
     pub(super) fn tick_villager(&mut self, i: usize) {
+        let pace = self.calendar().pace();
         let v = &mut self.villagers[i];
         v.previous = v.pos;
         v.working = false;
-        if !v.walk(&self.world) {
+        if !v.walk(&self.world, pace) {
             return;
         }
         match v.activity {

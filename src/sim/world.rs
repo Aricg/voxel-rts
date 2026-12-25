@@ -133,6 +133,10 @@ impl World {
         }
         self.voxels[Self::index(p)] = v;
         self.refresh_walk(p.xz());
+        // Whether snow reaches the ground depends on everything above it.
+        for y in 0..p.y / CHUNK {
+            self.dirty[Self::chunk_index(ivec3(p.x / CHUNK, y, p.z / CHUNK))] = true;
+        }
         // Neighbouring chunks share faces and corner shading, so mark every chunk this touches.
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -278,6 +282,18 @@ impl World {
             let height = rng.range(9, 13);
             for y in 1..height {
                 voxels.push((base + ivec3(0, y, 0), Voxel::Trunk));
+            }
+            // Branches, which only show once the leaves are down.
+            for (out, up) in [(1, -3), (2, -2), (3, -1), (3, 0)] {
+                for (side, lift) in [
+                    (ivec3(1, 0, 0), 0),
+                    (ivec3(0, 0, 1), 1),
+                    (ivec3(-1, 0, 0), 0),
+                    (ivec3(0, 0, -1), 1),
+                ] {
+                    let p = base + side * out + ivec3(0, height + up + lift, 0);
+                    voxels.push((p, Voxel::Branch));
+                }
             }
             for (dx, dy, dz, r) in [
                 (0, 0, 0, 3.4),
