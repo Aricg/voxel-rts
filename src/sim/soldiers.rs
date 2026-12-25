@@ -1,24 +1,41 @@
-//! Soldiers: how many a town keeps, who serves, and the rounds they walk.
+//! Soldiers: how many a town keeps, who serves, and which walls they stand on.
 
-use std::f32::consts::TAU;
+use bevy::math::IVec2;
+use bevy::platform::collections::HashSet;
 
-use bevy::math::{IVec2, Vec2};
-
+use super::blueprint::cell_of;
+use super::plan::{Cell, stamp, stroke};
 use super::villager::Activity;
-use super::world::{WalkKind, in_map};
-use super::{Settlement, TeamId};
+use super::world::WalkKind;
+use super::{STEP, Settlement, TeamId};
 
-/// Posts in one round of the town.
-const POSTS: i32 = 12;
-/// How far outside the last painted cell a post lies, and how far out to look for dry ground.
-const OUTSIDE: i32 = 3;
-const LEEWAY: i32 = 8;
-/// The widest round, so one long road does not draw soldiers across the map.
-const FURTHEST_POST: i32 = 60;
+/// Soldiers gather on the walls that are at most this much further from the front line than the
+/// nearest one.
+const NEARBY: f32 = 12.0;
+/// Room between two soldiers on a wall.
+const APART: i32 = 3;
+/// How much closer to the line a free post has to be before someone changes over to it.
+const WORTH_MOVING: f32 = 6.0;
+/// How far from a post to look for the ground below the wall.
+const FURTHEST_FOOT: i32 = 8;
+const SECONDS_BETWEEN_INSPECTIONS: f32 = 1.0;
+
+/// A place for one soldier on top of a wall.
+#[derive(Clone, Copy, Debug)]
+pub struct Post {
+    pub at: IVec2,
+    /// Ground below the wall, from where soldiers climb up.
+    foot: IVec2,
+    watch: IVec2,
+    from_line: f32,
+}
 
 impl Settlement {
-    /// How many soldiers a team's leader has asked for.
+    /// How many soldiers a team's leader has asked for. None until the first wall is finished.
     pub fn soldiers_wanted(&self, team: TeamId) -> usize {
+        if !self.has_walls(team) {
+            return 0;
+        }
         let share = self.teams[team].soldier_share.min(100) as usize;
         (self.population(team) * share + 50) / 100
     }
@@ -48,6 +65,7 @@ impl Settlement {
                     });
                 let Some(i) = next else { break };
                 self.villagers[i].soldier = enlist;
+                self.villagers[i].post = None;
                 self.call_off(i);
                 serving = if enlist { serving + 1 } else { serving - 1 };
             }
@@ -68,39 +86,125 @@ impl Settlement {
         self.villagers[i].drop_everything();
     }
 
-    /// Walks to the next post around the town. Half the soldiers go round the other way.
-    pub(super) fn patrol(&mut self, i: usize) {
-        let v = &self.villagers[i];
-        let (team, look) = (v.team, v.look);
-        let hearth = self.teams[team].hearth;
-        let out = (v.cell() - hearth).as_vec2();
-        let turn = TAU / POSTS as f32;
-        let here = (out.y.atan2(out.x) / turn).round() as i32;
-        let way = if look % 2 == 0 { 1 } else { -1 };
-        let next = (1..=POSTS).find_map(|k| {
-            let out = Vec2::from_angle((here + way * k) as f32 * turn);
-            Some((self.post(team, out)?, out))
-        });
-        let ahead = next.map(|(_, out)| hearth + (out * 1000.0).as_ivec2());
-        self.villagers[i].stand_guard(ahead, 1.0 + (look % 5) as f32 * 0.4);
-        if let Some((post, _)) = next {
-            self.send(i, post, 1);
+    /// Whether a team has walls for soldiers to stand on. Without any, it cannot have soldiers.
+    pub fn has_walls(&self, team: TeamId) -> bool {
+        !self.teams[team].posts.is_empty()
+    }
+
+    pub(super) fn tick_posts(&mut self) {
+        self.until_inspection -= STEP;
+        if self.until_inspection > 0.0 {
+            return;
+        }
+        self.until_inspection = SECONDS_BETWEEN_INSPECTIONS;
+        let line = self.plan.front.line();
+        for team in 0..self.teams.len() {
+            self.teams[team].posts = self.find_posts(team, &line);
         }
     }
 
-    /// Dry ground just outside the town in one direction, if there is any.
-    fn post(&self, team: TeamId, out: Vec2) -> Option<IVec2> {
-        let hearth = self.teams[team].hearth;
-        let cell = |r: i32| hearth + (out * r as f32).round().as_ivec2();
-        let edge = (1..=FURTHEST_POST).rev().find(|r| {
-            let c = cell(*r);
-            in_map(c) && self.plan.owner(c) == Some(team)
+    /// Spots on top of the finished walls nearest the front line, the nearest first. With no rival
+    /// there is no line, and every wall is as good as another.
+    fn find_posts(&self, team: TeamId, line: &[IVec2]) -> Vec<Post> {
+        let old: HashSet<IVec2> = self.teams[team].posts.iter().map(|p| p.at).collect();
+        let mut building: HashSet<usize> = HashSet::default();
+        for e in self.villagers.iter().flat_map(|v| &v.edits) {
+            building.extend(self.blueprint.parts.get(&e.at).map(|p| p.site));
+        }
+        let mut spots: Vec<(f32, bool, IVec2, IVec2)> = Vec::new();
+        for &(site, p) in &self.blueprint.walkway {
+            let c = cell_of(p);
+            let standing = self.world.walk(c).floor as i32 == p.y && self.world.get(p).is_solid();
+            let finished = self.work[site].edits.is_empty() && !building.contains(&site);
+            // A new wall has to be finished first, but repairs do not send anyone away.
+            if self.blueprint.sites[site].team != team
+                || !standing
+                || !(finished || old.contains(&c))
+            {
+                continue;
+            }
+            let nearest = line.iter().min_by_key(|q| (**q - c).length_squared());
+            let far = nearest.map_or(0.0, |q| (*q - c).as_vec2().length());
+            let watch = nearest.copied().unwrap_or(c * 2 - self.teams[team].hearth);
+            spots.push((far, old.contains(&c), c, watch));
+        }
+        let closest = spots.iter().map(|s| s.0).fold(f32::INFINITY, f32::min);
+        spots.retain(|s| s.0 <= closest + NEARBY);
+        // Posts that exist already go first, so nobody shuffles about each time the line twitches.
+        spots.sort_by(|a, b| {
+            let cell = |c: IVec2| (c.y, c.x);
+            let order = b.1.cmp(&a.1).then(a.0.total_cmp(&b.0));
+            order.then(cell(a.2).cmp(&cell(b.2)))
         });
-        let from = edge.unwrap_or(0) + OUTSIDE;
-        (from..=from + LEEWAY).map(cell).find(|c| {
-            in_map(*c)
-                && self.plan.owner(*c).is_none_or(|t| t == team)
-                && self.world.walk(*c).kind != WalkKind::Obstacle
-        })
+        let mut posts: Vec<Post> = Vec::new();
+        for (from_line, _, at, watch) in spots {
+            let apart = |p: &Post| (p.at - at).length_squared() >= APART * APART;
+            if posts.iter().all(apart)
+                && let Some(foot) = self.foot_of_wall(team, at)
+            {
+                posts.push(Post {
+                    at,
+                    foot,
+                    watch,
+                    from_line,
+                });
+            }
+        }
+        posts.sort_by(|a, b| a.from_line.total_cmp(&b.from_line));
+        posts
+    }
+
+    /// Where to climb up to a post, on the town's side of the wall if possible.
+    fn foot_of_wall(&self, team: TeamId, at: IVec2) -> Option<IVec2> {
+        let hearth = self.teams[team].hearth;
+        let from_hearth = |c: IVec2| (c - hearth).length_squared();
+        stamp(at, FURTHEST_FOOT * 2 + 1)
+            .into_iter()
+            .filter(|c| {
+                !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
+                    && self.world.walk(*c).kind != WalkKind::Obstacle
+            })
+            .min_by_key(|c| {
+                let outside = from_hearth(*c) >= from_hearth(at);
+                (outside, (*c - at).length_squared(), c.y, c.x)
+            })
+    }
+
+    /// Stands on the wall nearest the front line, or walks along its foot if it is full.
+    pub(super) fn guard(&mut self, i: usize) {
+        let v = &self.villagers[i];
+        let (team, me, mine) = (v.team, v.cell(), v.post);
+        let taken: HashSet<IVec2> = self
+            .people(team)
+            .filter_map(|v| v.post)
+            .filter(|p| Some(*p) != mine)
+            .collect();
+        let posts = &self.teams[team].posts;
+        let held = posts.iter().find(|p| Some(p.at) == mine).copied();
+        let free = posts.iter().find(|p| !taken.contains(&p.at)).copied();
+        // The line draws people along the wall as it moves, but not for the sake of a few steps.
+        let post = match (held, free) {
+            (Some(held), Some(free)) if free.from_line + WORTH_MOVING < held.from_line => {
+                Some(free)
+            }
+            (held, free) => held.or(free),
+        };
+        self.villagers[i].post = post.map(|p| p.at);
+        let pause = 1.0 + self.rng.unit() * 2.0;
+        if let Some(post) = post {
+            self.villagers[i].stand_guard(post.watch, pause);
+            if me != post.at {
+                self.send(i, post.foot, 0);
+                self.villagers[i].climb(stroke(post.foot, post.at).skip(1));
+            }
+            return;
+        }
+        let n = self.teams[team].posts.len() as i32;
+        if n == 0 {
+            return;
+        }
+        let beat = self.teams[team].posts[self.rng.range(0, n - 1) as usize];
+        self.villagers[i].stand_guard(beat.watch, pause);
+        self.send(i, beat.foot, 1);
     }
 }

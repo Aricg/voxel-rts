@@ -2,6 +2,7 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{
     Activate, Button, Slider, SliderRange, SliderStep, SliderThumb, SliderValue, TrackClick,
     ValueChange, observe,
@@ -17,6 +18,7 @@ const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
 const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
 const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
+const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
 
 const TOOLS: [(Tool, &str, KeyCode); 7] = [
     (Tool::Path, "1  Path", KeyCode::Digit1),
@@ -285,16 +287,25 @@ fn highlight(
     }
 }
 
-/// Puts the handle where the team's setting is, and counts the people on either side of it.
+/// Greys the slider out until there are walls to guard, puts the handle where the team's setting is, and counts the people on either side of it.
 fn show_jobs(
     mut commands: Commands,
     town: Res<Town>,
-    slider: Single<(Entity, &SliderValue)>,
-    mut thumb: Single<&mut Node, With<SliderThumb>>,
-    mut counts: Query<(&Job, &mut Text)>,
+    slider: Single<(Entity, &SliderValue, Has<InteractionDisabled>)>,
+    thumb: Single<(&mut Node, &mut BackgroundColor), With<SliderThumb>>,
+    mut counts: Query<(&Job, &mut Text, &mut TextColor)>,
 ) {
     let share = town.0.teams[PLAYER].soldier_share;
-    let (slider, value) = *slider;
+    let ready = town.0.has_walls(PLAYER);
+    let (slider, value, disabled) = *slider;
+    if ready && disabled {
+        commands.entity(slider).remove::<InteractionDisabled>();
+    } else if !ready && !disabled {
+        commands.entity(slider).insert(InteractionDisabled);
+    }
+    let (mut thumb, mut fill) = thumb.into_inner();
+    let colour = if ready { TEXT } else { DISABLED };
+    fill.set_if_neq(BackgroundColor(colour));
     if value.0 != share as f32 {
         commands.entity(slider).insert(SliderValue(share as f32));
     }
@@ -303,12 +314,14 @@ fn show_jobs(
         thumb.left = left;
     }
     let soldiers = town.0.soldiers_wanted(PLAYER);
-    for (job, mut text) in &mut counts {
+    for (job, mut text, mut ink) in &mut counts {
         let line = match job {
             Job::Worker => format!("{} workers", town.0.population(PLAYER) - soldiers),
+            Job::Soldier if !ready => "soldiers need a finished wall".into(),
             Job::Soldier => format!("{soldiers} soldiers ({share}%)"),
         };
         text.set_if_neq(Text(line));
+        ink.set_if_neq(TextColor(colour));
     }
 }
 

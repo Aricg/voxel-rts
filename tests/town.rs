@@ -709,34 +709,73 @@ fn a_game_against_the_rival_can_be_replayed() {
 }
 
 #[test]
-fn soldiers_leave_the_work_to_others_until_they_are_sent_back() {
+fn soldiers_need_a_wall_and_leave_the_work_to_others() {
     let mut t = town();
     let serving = |t: &Settlement| t.people(PLAYER).filter(|v| v.soldier).count();
-    run(&mut t, 5.0);
-    assert_eq!(serving(&t), 0, "everyone starts as a worker");
-
-    t.teams[PLAYER].soldier_share = 50;
-    run(&mut t, 0.1);
-    assert_eq!(serving(&t), 3);
-
     t.teams[PLAYER].soldier_share = 100;
-    run(&mut t, 60.0);
-    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
-    run(&mut t, 1.0);
-    let (stock, left) = (t.teams[PLAYER].stock, t.work_left());
-    run(&mut t, 60.0);
-    assert_eq!((t.teams[PLAYER].stock, t.work_left()), (stock, left));
-    for v in t.people(PLAYER) {
-        assert_eq!(v.activity, Activity::Patrol);
-        let out = (v.cell() - t.teams[PLAYER].hearth).abs().max_element();
-        assert!((6..70).contains(&out), "{out} voxels from the hearth");
-    }
+    drag(&mut t, Tool::Wall, 3, ivec2(-20, -4), ivec2(-20, 4));
+    run(&mut t, 5.0);
+    assert!(!t.has_walls(PLAYER));
+    assert_eq!(serving(&t), 0, "a painted wall is not enough");
 
+    // With nobody but soldiers, only the first stretch would get done.
     t.teams[PLAYER].soldier_share = 0;
     finish(&mut t);
+    t.teams[PLAYER].soldier_share = 100;
+    run(&mut t, 90.0);
+    assert_eq!(serving(&t), t.population(PLAYER));
+    let posts: Vec<IVec2> = t.teams[PLAYER].posts.iter().map(|p| p.at).collect();
+    assert!((1..6).contains(&posts.len()), "too few to hold everyone");
+    let on_top = |v: &&voxel_rts::sim::Villager| {
+        posts.contains(&v.cell()) && v.pos.y >= t.world.surface(v.cell()) as f32 + 7.0
+    };
+    assert_eq!(t.people(PLAYER).filter(on_top).count(), posts.len());
+    for v in t.people(PLAYER) {
+        assert_eq!(v.activity, Activity::Patrol);
+        let near = posts.iter().map(|p| (*p - v.cell()).abs().max_element());
+        assert!(near.min().unwrap() < 24, "patrols near the wall");
+    }
+
+    // Soldiers do not work.
+    drag(&mut t, Tool::Home, 9, ivec2(0, -20), ivec2(0, -20));
+    run(&mut t, 1.0);
+    let (stock, left) = (t.teams[PLAYER].stock, t.work_left());
+    run(&mut t, 30.0);
+    assert_eq!((t.teams[PLAYER].stock, t.work_left()), (stock, left));
+
+    // Without the wall everyone goes back to work.
+    drag(&mut t, Tool::Erase, 9, ivec2(-20, -8), ivec2(-20, 8));
+    run(&mut t, 3.0);
     assert_eq!(serving(&t), 0);
+    finish(&mut t);
     assert_matches_blueprint(&t);
     // Trees that people were called away from can still be cut.
-    let claimed: u32 = t.world.deposits.iter().map(|d| d.claimed as u32).sum();
+    let claimed: u32 = t.world.deposits.iter().map(|d| d.claimed).sum();
     assert!(claimed as usize <= t.population(PLAYER), "{claimed} claims");
+}
+
+#[test]
+fn soldiers_move_to_the_wall_nearest_the_front_line() {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.fires.accidents = false;
+    t.teams[PLAYER].soldier_share = 50;
+    let hearth = t.teams[PLAYER].hearth;
+    // The rival is to the east, so a wall in the west only serves until there is a closer one.
+    for (x, side) in [(-20, -1), (18, 1)] {
+        drag(&mut t, Tool::Wall, 3, ivec2(x, -6), ivec2(x, 6));
+        for _ in 0..600 {
+            run(&mut t, 1.0);
+            if t.work_left_for(PLAYER) == 0 {
+                break;
+            }
+        }
+        run(&mut t, 60.0);
+        let guards: Vec<IVec2> = t.people(PLAYER).filter_map(|v| v.post).collect();
+        assert!(!guards.is_empty());
+        for v in t.people(PLAYER).filter(|v| v.post.is_some()) {
+            assert_eq!(Some(v.cell()), v.post);
+            assert!((v.cell().x - hearth.x) * side > 10, "{:?}", v.cell());
+        }
+    }
 }

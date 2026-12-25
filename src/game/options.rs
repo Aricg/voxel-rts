@@ -15,7 +15,7 @@ Usage: voxel-rts [options]
   --demo                Start with a small village already painted
   --skip <seconds>      Let the town run this long before the window opens
   --fire <seconds>      Then set light to a home and let it burn this long
-  --soldiers <percent>  Share of your people who start as soldiers (default 0)
+  --soldiers <percent>  Share of your people who serve once there is a wall (default 0)
   --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
   --focus <x> <z>       Voxel the camera starts over
   --shot <file.png>     Save a picture and quit

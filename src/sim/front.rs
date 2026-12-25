@@ -4,7 +4,7 @@
 //! wood and stone that stands in homes, yards and town walls counts, so the line moves as towns
 //! build and burn, and never because somebody walked past.
 
-use bevy::math::{IVec2, IVec3, Vec2, Vec3Swizzles, vec2};
+use bevy::math::{IVec2, IVec3, Vec2, Vec3Swizzles, ivec2, vec2};
 
 use super::blueprint::SiteKind;
 use super::voxel::Material;
@@ -113,6 +113,23 @@ impl Front {
         let slope = |d: Vec2| (self.at(p + d) - self.at(p - d)) / (2.0 * step);
         let slope = vec2(slope(vec2(step, 0.0)), slope(vec2(0.0, step))).length();
         self.at(p).abs() / slope.max(f32::EPSILON)
+    }
+
+    /// Points along the line, a few voxels apart.
+    pub(super) fn line(&self) -> Vec<IVec2> {
+        if self.balance.is_empty() {
+            return Vec::new();
+        }
+        let ours = |x: i32, z: i32| self.balance[(z * POINTS + x) as usize] > 0.0;
+        let mut line = Vec::new();
+        for z in 0..POINTS - 1 {
+            for x in 0..POINTS - 1 {
+                if ours(x, z) != ours(x + 1, z) || ours(x, z) != ours(x, z + 1) {
+                    line.push(ivec2(x, z) * SPACING + SPACING / 2);
+                }
+            }
+        }
+        line
     }
 
     /// Percentage of the map on the player's side.

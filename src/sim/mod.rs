@@ -14,7 +14,7 @@ mod rival;
 mod rng;
 mod route;
 pub mod season;
-mod soldiers;
+pub mod soldiers;
 mod villager;
 pub mod voxel;
 mod wall;
@@ -34,6 +34,7 @@ use rng::Rng;
 pub use rng::{fbm, hash};
 use route::Router;
 use season::Season;
+use soldiers::Post;
 pub use villager::{Activity, Villager};
 use voxel::{Material, Voxel};
 pub use world::SIZE;
@@ -107,8 +108,10 @@ pub struct Team {
     pub stock: Stock,
     /// Whether the town may add to its plan by itself.
     pub growing: bool,
-    /// Percentage of the town's people who are soldiers instead of workers.
+    /// Percentage of the town's people who are soldiers instead of workers, once it has walls.
     pub soldier_share: u32,
+    /// Where soldiers stand, the nearest to the front line first.
+    pub posts: Vec<Post>,
     /// Food brought in since the start of the year.
     pub harvested: u32,
     /// Part of a unit of food that has been eaten already.
@@ -133,6 +136,7 @@ impl Team {
             },
             growing: true,
             soldier_share: 0,
+            posts: Vec::new(),
             harvested: 0,
             eaten: 0.0,
             piles: Vec::new(),
@@ -162,6 +166,7 @@ pub struct Settlement {
     touched: HashSet<IVec3>,
     replan: bool,
     since_replan: f32,
+    until_inspection: f32,
     router: Router,
     rng: Rng,
 }
@@ -198,6 +203,7 @@ impl Settlement {
             touched: HashSet::default(),
             replan: false,
             since_replan: 0.0,
+            until_inspection: 0.0,
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };
@@ -248,6 +254,7 @@ impl Settlement {
         if self.replan && self.since_replan > 0.1 {
             self.redraw();
         }
+        self.tick_posts();
         self.muster();
         for i in 0..self.villagers.len() {
             self.tick_villager(i);

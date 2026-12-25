@@ -45,7 +45,7 @@ pub enum Activity {
     Douse,
     /// Nothing to do, so taking a stroll.
     Wander,
-    /// Walking the rounds as a soldier, then standing guard for a moment.
+    /// On the way to a post as a soldier, or standing guard there.
     Patrol,
 }
 
@@ -54,6 +54,8 @@ pub struct Villager {
     pub team: TeamId,
     /// Soldiers leave the town's work to others, but still help put out fires.
     pub soldier: bool,
+    /// The spot on a wall that a soldier has claimed.
+    pub post: Option<IVec2>,
     /// Middle of the soles, in voxel units.
     pub pos: Vec3,
     pub previous: Vec3,
@@ -87,6 +89,7 @@ impl Villager {
         Self {
             team,
             soldier: false,
+            post: None,
             pos,
             previous: pos,
             facing: Vec2::Y,
@@ -140,11 +143,16 @@ impl Villager {
         self.timer = 0.0;
     }
 
-    /// Takes up a post for a while, looking towards a cell if there is one to watch.
-    pub(super) fn stand_guard(&mut self, watch: Option<IVec2>, seconds: f32) {
+    /// Watches a cell for a while, after walking to wherever the route leads.
+    pub(super) fn stand_guard(&mut self, watch: IVec2, seconds: f32) {
         self.activity = Activity::Patrol;
-        self.target = watch.unwrap_or(self.target);
+        self.target = watch;
         self.timer = seconds;
+    }
+
+    /// Goes on over these cells at the end of the route, however steep they are.
+    pub(super) fn climb(&mut self, cells: impl Iterator<Item = IVec2>) {
+        self.route.extend(cells);
     }
 
     pub(super) fn carry_home(&mut self, material: Material, load: u32) {
@@ -182,8 +190,15 @@ impl Villager {
         };
         let step = speed * STEP;
         // Hop up and down single voxels, and climb anything taller at a steady pace.
-        let climb = (goal.y - self.pos.y).clamp(-0.35, 0.35);
-        self.pos.y += climb;
+        // Going up a wall comes before stepping on to it, and stepping off comes before going down.
+        let rise = goal.y - self.pos.y;
+        if rise > -2.5 || flat.length() < 0.3 {
+            self.pos.y += rise.clamp(-0.35, 0.35);
+        }
+        if rise > 2.5 {
+            self.facing = flat.normalize_or(self.facing);
+            return false;
+        }
         if flat.length() <= step {
             self.pos.x = goal.x;
             self.pos.z = goal.z;
@@ -279,7 +294,7 @@ impl Settlement {
             return;
         }
         if self.villagers[i].soldier {
-            self.patrol(i);
+            self.guard(i);
             return;
         }
         // Fields cannot wait, so they come next.

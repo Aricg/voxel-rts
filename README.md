@@ -14,7 +14,7 @@ cargo run -- --solo             # a map to yourself
 cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
-cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on patrol
+cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
 cargo test                      # building rules and villagers, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 ```
@@ -38,12 +38,16 @@ The first build compiles the engine and takes several minutes. Later builds take
 
 ## Soldiers
 
-The slider starts at 0%, with everyone a worker. Moving it turns that share of your people into
-soldiers at once, and moving it back returns them to work. Someone who is building, farming or
-carrying a load finishes that first. The share also holds as the town grows.
+The slider is greyed out until your people have finished their first stretch of wall. It starts at
+0%, with everyone a worker. Moving it turns that share of your people into soldiers at once, and
+moving it back returns them to work. Someone who is building, farming or carrying a load finishes
+that first. The share also holds as the town grows. If every wall is lost, soldiers go back to work
+until one stands again.
 
-Soldiers do not gather, build or farm. They walk rounds just outside the town, and still run for
-water when there is a fire. They have nobody to fight yet, and the rival keeps none.
+Soldiers stand on top of the walls nearest the front line and look towards it. When the line moves,
+they move to whichever walls are nearest then. Those who do not fit patrol along the foot of the same
+walls. Soldiers do not gather, build or farm, but still run for water when there is a fire. They have
+nobody to fight yet, and the rival keeps none.
 
 ## The rival
 
@@ -121,7 +125,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/fire.rs` | How fire spreads, and the bucket brigade |
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
-| `src/sim/soldiers.rs` | Who serves as a soldier, and their rounds |
+| `src/sim/soldiers.rs` | Who serves as a soldier, and which walls they stand on |
 | `src/sim/growth.rs` | How a town spreads by itself |
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |
 | `src/sim/rival.rs` | The rules the computer paints by |

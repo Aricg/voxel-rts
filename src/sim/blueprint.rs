@@ -93,6 +93,8 @@ pub struct Blueprint {
     pub wells: Vec<IVec2>,
     /// Where crops belong.
     pub beds: Vec<Bed>,
+    /// Voxels on top of town walls with room to stand, and the site each belongs to.
+    pub walkway: Vec<(usize, IVec3)>,
 }
 
 impl Blueprint {

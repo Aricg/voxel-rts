@@ -91,6 +91,8 @@ impl Blueprint {
                 };
                 if edge && tooth {
                     self.put(at(c, top + 1), Voxel::Rampart, site, Phase::Walls);
+                } else if !gates.contains(&c) && !towers.contains(&c) {
+                    self.walkway.push((site, at(c, top)));
                 }
                 if towers.contains(&c) {
                     for y in 1..=5 {
