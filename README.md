@@ -199,7 +199,7 @@ have died or run, or when time is up. The panel shows how many are coming.
 The first attack comes 12 to 16 minutes into a game, with up to four soldiers for a little over a
 minute. Each later one may bring two more and last 45 seconds longer, up to five minutes.
 
-The **Rival attacks** slider sets how often they come and how many are called up. It starts at 50%,
+The **Rival raids** slider sets how often they come and how many are called up. It starts at 50%,
 which leaves five minutes between attacks. At 100% it is two minutes, and at 0 there are none, and those
 under way turn back.
 

@@ -318,7 +318,7 @@ fn attack_slider(row: &mut ChildSpawnerCommands) {
         width: px(104),
         ..default()
     };
-    row.spawn((label("Rival attacks", 14.0, TEXT), left));
+    row.spawn((label("Rival raids", 14.0, TEXT), left));
     slider(row, AttackDial, SliderRange::new(0.0, 100.0), ATTACK_STEP)
         .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
             let percent = (change.value / ATTACK_STEP).round() * ATTACK_STEP;
