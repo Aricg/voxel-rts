@@ -1,0 +1,53 @@
+# Voxel RTS
+
+Paint paths, homes and yards on a voxel landscape, and a crowd of two-voxel-tall villagers builds
+the town to match. Written in Rust with [Bevy](https://bevy.org).
+
+## Run it
+
+You need Rust 1.97.1 or newer (`rustup update stable`). On a Mac you also need the Xcode command
+line tools (`xcode-select --install`).
+
+```sh
+cargo run                       # an empty meadow
+cargo run -- --demo --skip 600  # a village after ten minutes
+cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
+cargo test                      # building rules and villagers, without a window
+cargo run --example growth      # how a town develops, as numbers
+```
+
+The first build compiles the engine and takes several minutes. Later builds take seconds.
+
+## Controls
+
+| Input | Does |
+| --- | --- |
+| Left-drag | Paint |
+| 1, 2, 3, 4 | Path, homes, yard, erase |
+| [ and ] | Brush size |
+| WASD or arrows | Move |
+| Q, E or right-drag | Turn |
+| Scroll or pinch | Zoom |
+| Space, F | Pause, change speed |
+| G | Turn the town's own growth on or off |
+
+## Things to try
+
+- Paint two homes close together, then paint across the gap. They become one building.
+- Drag a path towards a wall, or straight through a house.
+- Drag a path over the lake.
+- Erase part of a house, or a strip the town should leave alone.
+
+## Where things are
+
+| File | Holds |
+| --- | --- |
+| `src/sim/world.rs` | Terrain, trees, boulders and the walkable surface |
+| `src/sim/plan.rs` | What has been painted |
+| `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
+| `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
+| `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
+| `src/sim/growth.rs` | How the town spreads by itself |
+| `src/game/` | Window, camera, brush, meshes and toolbar |
+
+`src/sim` does not use the window or renderer, so new rules can be tested in `tests/town.rs`.

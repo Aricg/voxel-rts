@@ -1,0 +1,130 @@
+//! Finding a way across the voxel ground.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use bevy::math::{IVec2, ivec2};
+
+use super::world::{CELLS, WalkKind, World, cell_index, in_map};
+
+const STEPS: [(IVec2, f32); 8] = [
+    (IVec2::new(1, 0), 1.0),
+    (IVec2::new(-1, 0), 1.0),
+    (IVec2::new(0, 1), 1.0),
+    (IVec2::new(0, -1), 1.0),
+    (IVec2::new(1, 1), 1.414),
+    (IVec2::new(-1, 1), 1.414),
+    (IVec2::new(1, -1), 1.414),
+    (IVec2::new(-1, -1), 1.414),
+];
+
+/// Cost of walking one voxel along a path, compared with 1 on open ground.
+const PATH_COST: f32 = 0.6;
+/// Walls and wide water are allowed but very expensive. A villager who gets built in can climb
+/// out, and nobody is ever stuck for good.
+const CLIMB_COST: f32 = 160.0;
+const OBSTACLE_COST: f32 = 25.0;
+
+/// Reusable A* search.
+pub struct Router {
+    best: Vec<f32>,
+    from: Vec<u32>,
+    seen: Vec<u32>,
+    round: u32,
+    heap: BinaryHeap<Reverse<(u32, u32)>>,
+}
+
+impl Default for Router {
+    fn default() -> Self {
+        Self {
+            best: vec![0.0; CELLS],
+            from: vec![0; CELLS],
+            seen: vec![0; CELLS],
+            round: 0,
+            heap: BinaryHeap::new(),
+        }
+    }
+}
+
+fn step_cost(world: &World, from: IVec2, to: IVec2) -> f32 {
+    let (a, b) = (world.walk(from), world.walk(to));
+    let climb = match (b.floor as i32 - a.floor as i32).abs() {
+        0 => 0.0,
+        1 => 0.3,
+        2 => 3.0,
+        _ => CLIMB_COST,
+    };
+    climb
+        + match b.kind {
+            WalkKind::Path => PATH_COST,
+            WalkKind::Ground => 1.0,
+            WalkKind::Obstacle => OBSTACLE_COST,
+        }
+}
+
+impl Router {
+    /// Cells to walk through to get within `reach` of `goal`, excluding the start.
+    pub fn find(&mut self, world: &World, start: IVec2, goal: IVec2, reach: i32) -> Vec<IVec2> {
+        self.round += 1;
+        self.heap.clear();
+        let guess =
+            |c: IVec2| ((c - goal).as_vec2().length() - reach as f32 * 1.5).max(0.0) * PATH_COST;
+        let key = |f: f32| (f * 64.0) as u32;
+        let i = cell_index(start);
+        self.best[i] = 0.0;
+        self.seen[i] = self.round;
+        self.from[i] = i as u32;
+        self.heap.push(Reverse((key(guess(start)), i as u32)));
+
+        while let Some(Reverse((f, i))) = self.heap.pop() {
+            let i = i as usize;
+            let c = ivec2(i as i32 % super::SIZE.x, i as i32 / super::SIZE.x);
+            let g = self.best[i];
+            if f > key(g + guess(c)) {
+                continue;
+            }
+            // Do not stop on top of a fence or in the water if there is anywhere better.
+            let near = (c - goal).abs().max_element() <= reach;
+            if near && (world.walk(c).kind != WalkKind::Obstacle || c == goal) {
+                return self.trace(i);
+            }
+            for (s, length) in STEPS {
+                let q = c + s;
+                if !in_map(q) {
+                    continue;
+                }
+                let mut cost = step_cost(world, c, q) * length;
+                if s.x != 0 && s.y != 0 {
+                    // Do not cut across the corner of a wall.
+                    let side = step_cost(world, c, c + ivec2(s.x, 0)).max(step_cost(
+                        world,
+                        c,
+                        c + ivec2(0, s.y),
+                    ));
+                    if side > OBSTACLE_COST {
+                        cost += side;
+                    }
+                }
+                let j = cell_index(q);
+                if self.seen[j] != self.round || g + cost < self.best[j] {
+                    self.seen[j] = self.round;
+                    self.best[j] = g + cost;
+                    self.from[j] = i as u32;
+                    self.heap
+                        .push(Reverse((key(g + cost + guess(q)), j as u32)));
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    fn trace(&self, mut i: usize) -> Vec<IVec2> {
+        let mut out = Vec::new();
+        while self.from[i] as usize != i {
+            out.push(ivec2(i as i32 % super::SIZE.x, i as i32 / super::SIZE.x));
+            i = self.from[i] as usize;
+        }
+        out.reverse();
+        out
+    }
+}

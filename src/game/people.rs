@@ -1,0 +1,177 @@
+//! Draws the villagers: a body, a head and whatever they are carrying.
+
+use bevy::prelude::*;
+
+use super::mesher::{MeshParts, cube, linear};
+use super::{Clock, Town};
+use crate::sim::voxel::Material;
+
+const TUNICS: [[u8; 3]; 7] = [
+    [196, 64, 58],
+    [58, 104, 176],
+    [226, 168, 56],
+    [84, 138, 84],
+    [142, 84, 156],
+    [222, 214, 196],
+    [60, 142, 146],
+];
+const SKIN: [[u8; 3]; 4] = [
+    [240, 200, 164],
+    [214, 160, 118],
+    [160, 108, 76],
+    [106, 70, 52],
+];
+const HAIR: [[u8; 3]; 4] = [[62, 44, 34], [128, 78, 42], [206, 164, 88], [40, 38, 42]];
+
+#[derive(Component)]
+struct Person(usize);
+
+#[derive(Component)]
+struct Load(usize);
+
+#[derive(Resource)]
+struct Loads {
+    wood: Handle<StandardMaterial>,
+    stone: Handle<StandardMaterial>,
+    shape: Handle<Mesh>,
+    skin: Handle<StandardMaterial>,
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Startup, setup)
+        .add_systems(Update, (welcome, pose, show_loads).chain());
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let mut matte = |rgb: [u8; 3]| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
+            perceptual_roughness: 0.95,
+            reflectance: 0.12,
+            ..default()
+        })
+    };
+    commands.insert_resource(Loads {
+        wood: matte([176, 118, 62]),
+        stone: matte([176, 176, 182]),
+        skin: matte([255, 255, 255]),
+        shape: meshes.add(Cuboid::new(0.55, 0.55, 1.1)),
+    });
+}
+
+/// Two voxels tall: legs and tunic in the lower one, the head in the upper one.
+fn figure(look: u32) -> Mesh {
+    let of = |table: &[[u8; 3]], n: u32| {
+        [linear(table[n as usize % table.len()])
+            .extend(1.0)
+            .to_array(); 4]
+    };
+    let mut out = MeshParts::default();
+    let legs = [linear([74, 60, 50]).extend(1.0).to_array(); 4];
+    let mut part = |lo: [f32; 3], size: [f32; 3], colour| {
+        cube(&mut out, Vec3::from(lo), Vec3::from(size), colour);
+    };
+    part([-0.30, 0.0, -0.18], [0.24, 0.40, 0.36], legs);
+    part([0.06, 0.0, -0.18], [0.24, 0.40, 0.36], legs);
+    part([-0.38, 0.40, -0.26], [0.76, 0.78, 0.52], of(&TUNICS, look));
+    part(
+        [-0.32, 1.18, -0.32],
+        [0.64, 0.58, 0.64],
+        of(&SKIN, look / 7),
+    );
+    part(
+        [-0.36, 1.66, -0.36],
+        [0.72, 0.30, 0.72],
+        of(&HAIR, look / 31),
+    );
+    out.build()
+}
+
+fn welcome(
+    mut commands: Commands,
+    town: Res<Town>,
+    loads: Res<Loads>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    people: Query<(), With<Person>>,
+) {
+    for (i, villager) in town
+        .0
+        .villagers
+        .iter()
+        .enumerate()
+        .skip(people.iter().len())
+    {
+        commands.spawn((
+            Person(i),
+            Mesh3d(meshes.add(figure(villager.look))),
+            MeshMaterial3d(loads.skin.clone()),
+            Transform::default(),
+            children![(
+                Load(i),
+                Mesh3d(loads.shape.clone()),
+                MeshMaterial3d(loads.wood.clone()),
+                Transform::from_xyz(0.0, 2.15, 0.0)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+                Visibility::Hidden,
+            )],
+        ));
+    }
+}
+
+fn pose(
+    time: Res<Time>,
+    clock: Res<Clock>,
+    town: Res<Town>,
+    mut people: Query<(&Person, &mut Transform)>,
+) {
+    let t = time.elapsed_secs();
+    for (person, mut transform) in &mut people {
+        let v = &town.0.villagers[person.0];
+        let mut p = v.previous.lerp(v.pos, clock.blend());
+        let moving = v.pos.distance_squared(v.previous) > 1e-5;
+        let beat = t * clock.speed as f32 + person.0 as f32 * 0.7;
+        let mut lean = 0.0;
+        if clock.paused {
+            // Hold still.
+        } else if v.working {
+            lean = (beat * 11.0).sin().max(0.0) * 0.45;
+        } else if moving {
+            p.y += (beat * 13.0).sin().abs() * 0.22;
+        }
+        let turn = Quat::from_rotation_y(v.facing.x.atan2(v.facing.y));
+        let blend = 1.0 - (-14.0 * time.delta_secs()).exp();
+        let facing = transform
+            .rotation
+            .slerp(turn * Quat::from_rotation_x(lean), blend);
+        *transform = Transform::from_translation(p).with_rotation(facing);
+    }
+}
+
+fn show_loads(
+    town: Res<Town>,
+    loads: Res<Loads>,
+    mut shown: Query<(
+        &Load,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    for (load, mut visibility, mut material) in &mut shown {
+        let carrying = town.0.villagers[load.0].carrying;
+        visibility.set_if_neq(match carrying {
+            Some(_) => Visibility::Inherited,
+            None => Visibility::Hidden,
+        });
+        let wanted = match carrying {
+            Some(Material::Stone) => &loads.stone,
+            _ => &loads.wood,
+        };
+        if material.0 != *wanted {
+            material.0 = wanted.clone();
+        }
+    }
+}

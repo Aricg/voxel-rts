@@ -1,0 +1,95 @@
+//! The Bevy app around the settlement.
+
+mod brush;
+mod camera;
+mod hud;
+pub mod mesher;
+mod options;
+mod people;
+mod terrain;
+
+use bevy::prelude::*;
+use bevy::window::PresentMode;
+use bevy::winit::WinitSettings;
+
+use crate::sim::{STEP, Settlement};
+use options::Options;
+
+/// The running game.
+#[derive(Resource)]
+pub struct Town(pub Settlement);
+
+/// How fast time passes, and how far the clock is into the next simulation step.
+#[derive(Resource)]
+pub struct Clock {
+    pub speed: u32,
+    pub paused: bool,
+    owed: f32,
+}
+
+impl Clock {
+    /// How far between the last two steps the screen should show, from 0 to 1.
+    pub fn blend(&self) -> f32 {
+        (self.owed / STEP).clamp(0.0, 1.0)
+    }
+}
+
+pub fn run() -> AppExit {
+    let options = match Options::from_args(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            return AppExit::from_code(2);
+        }
+    };
+    let sky = Color::srgb(0.70, 0.82, 0.90);
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Voxel RTS".into(),
+                present_mode: if options.no_vsync {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::AutoVsync
+                },
+                ..default()
+            }),
+            ..default()
+        }))
+        // Bevy slows down when another window has the focus, which would spoil a measurement.
+        .insert_resource(if options.bench.is_some() {
+            WinitSettings::continuous()
+        } else {
+            WinitSettings::game()
+        })
+        .insert_resource(ClearColor(sky))
+        .insert_resource(Town(options.start()))
+        .insert_resource(Clock {
+            speed: 1,
+            paused: false,
+            owed: 0.0,
+        })
+        .insert_resource(options)
+        .add_plugins((
+            camera::plugin,
+            terrain::plugin,
+            people::plugin,
+            brush::plugin,
+            hud::plugin,
+            options::plugin,
+        ))
+        .add_systems(PreUpdate, advance)
+        .run()
+}
+
+fn advance(time: Res<Time>, mut clock: ResMut<Clock>, mut town: ResMut<Town>) {
+    if clock.paused {
+        return;
+    }
+    // After a long hitch, drop time instead of trying to catch up all at once.
+    clock.owed += time.delta_secs().min(0.1) * clock.speed as f32;
+    while clock.owed >= STEP {
+        clock.owed -= STEP;
+        town.0.tick();
+    }
+}

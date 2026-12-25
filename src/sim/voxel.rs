@@ -1,0 +1,158 @@
+//! The kinds of voxel, what they cost to build and what colour they are.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum Voxel {
+    #[default]
+    Air,
+    Grass,
+    Dirt,
+    Sand,
+    Rock,
+    Water,
+    // Resources
+    Trunk,
+    Leaves,
+    Needles,
+    Boulder,
+    // Paths and yards
+    Paving,
+    PavingWorn,
+    Packed,
+    Bridge,
+    Fence,
+    StackWood,
+    StackStone,
+    Hearth,
+    Fire,
+    // Buildings
+    Foundation,
+    StoneWall,
+    Floor,
+    Timber,
+    Plaster,
+    Glass,
+    RoofRed,
+    RoofBrown,
+    RoofSlate,
+    RoofThatch,
+    Ridge,
+    Chimney,
+    // Details
+    Lantern,
+    Bush,
+    Barrel,
+    FlowerRed,
+    FlowerYellow,
+    FlowerWhite,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Material {
+    Wood,
+    Stone,
+}
+
+pub const ROOFS: [Voxel; 4] = [
+    Voxel::RoofRed,
+    Voxel::RoofBrown,
+    Voxel::RoofSlate,
+    Voxel::RoofThatch,
+];
+
+impl Voxel {
+    pub fn is_air(self) -> bool {
+        self == Voxel::Air
+    }
+
+    /// Whether the voxel stops a villager. Flowers are walked through.
+    pub fn is_solid(self) -> bool {
+        !matches!(
+            self,
+            Voxel::Air | Voxel::FlowerRed | Voxel::FlowerYellow | Voxel::FlowerWhite
+        )
+    }
+
+    /// Things a villager could stand on but should walk around.
+    pub fn is_obstacle(self) -> bool {
+        use Voxel::*;
+        matches!(
+            self,
+            Water | Fence | StackWood | StackStone | Hearth | Fire | Bush | Barrel | Boulder
+        )
+    }
+
+    pub fn is_path(self) -> bool {
+        matches!(self, Voxel::Paving | Voxel::PavingWorn | Voxel::Bridge)
+    }
+
+    pub fn is_stack(self) -> bool {
+        matches!(self, Voxel::StackWood | Voxel::StackStone)
+    }
+
+    /// What a builder has to carry to place this. Earthworks, paving and details are free.
+    pub fn material(self) -> Option<Material> {
+        use Voxel::*;
+        match self {
+            Floor | Timber | Plaster | RoofRed | RoofBrown | RoofSlate | RoofThatch | Ridge
+            | Fence => Some(Material::Wood),
+            Foundation | StoneWall | Chimney => Some(Material::Stone),
+            _ => None,
+        }
+    }
+
+    /// Base colour in sRGB.
+    pub fn colour(self) -> [u8; 3] {
+        use Voxel::*;
+        match self {
+            Air => [0, 0, 0],
+            Grass => [122, 165, 82],
+            Dirt => [134, 100, 68],
+            Sand => [214, 194, 140],
+            Rock => [136, 136, 138],
+            Water => [74, 142, 178],
+            Trunk => [104, 76, 52],
+            Leaves => [84, 138, 62],
+            Needles => [52, 104, 74],
+            Boulder => [152, 150, 148],
+            Paving => [196, 180, 150],
+            PavingWorn => [178, 160, 130],
+            Packed => [168, 138, 98],
+            Bridge => [160, 118, 74],
+            Fence => [146, 106, 66],
+            StackWood => [168, 116, 66],
+            StackStone => [166, 166, 170],
+            Hearth => [92, 88, 86],
+            Fire => [255, 150, 40],
+            Foundation => [140, 134, 128],
+            StoneWall => [172, 166, 156],
+            Floor => [172, 130, 84],
+            Timber => [98, 68, 46],
+            Plaster => [238, 224, 194],
+            Glass => [255, 214, 120],
+            RoofRed => [184, 82, 58],
+            RoofBrown => [142, 92, 60],
+            RoofSlate => [88, 104, 128],
+            RoofThatch => [204, 164, 84],
+            Ridge => [112, 72, 54],
+            Chimney => [128, 112, 106],
+            Lantern => [255, 206, 96],
+            Bush => [72, 124, 58],
+            Barrel => [138, 92, 54],
+            FlowerRed => [222, 84, 84],
+            FlowerYellow => [246, 208, 80],
+            FlowerWhite => [246, 240, 232],
+        }
+    }
+
+    /// How much the colour varies from voxel to voxel.
+    pub fn grain(self) -> f32 {
+        use Voxel::*;
+        match self {
+            Water | Glass | Fire | Lantern => 0.02,
+            Plaster => 0.04,
+            Grass | Sand => 0.07,
+            _ => 0.13,
+        }
+    }
+}

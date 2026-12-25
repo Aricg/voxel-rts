@@ -1,0 +1,19 @@
+[package]
+name = "voxel-rts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[dependencies]
+# Everything the default feature set brings except 2D and audio, which the game does not use yet.
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+
+# Optimise a little in dev builds, and fully for dependencies, so `cargo run` is playable.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false

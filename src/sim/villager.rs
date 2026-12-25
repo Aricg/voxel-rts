@@ -1,0 +1,368 @@
+//! What each villager is doing.
+
+use std::collections::VecDeque;
+
+use bevy::math::{IVec2, Vec2, Vec3, ivec2, vec2, vec3};
+
+use super::blueprint::cell_of;
+use super::voxel::Material;
+use super::world::{WalkKind, World};
+use super::{Edit, STEP, Settlement, VOXELS_PER_LOAD};
+
+const SPEED: f32 = 6.5;
+const PATH_SPEED: f32 = 10.5;
+/// How far away a builder can place a voxel.
+const REACH: i32 = 4;
+const SECONDS_PER_VOXEL: f32 = 0.09;
+/// Units of stock in one harvested load.
+const LOAD: u32 = 5;
+/// Large sites have room for more builders at once.
+const FEWEST_BUILDERS: usize = 4;
+const CELLS_PER_BUILDER: usize = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Activity {
+    Idle,
+    /// Walking to a deposit, then cutting it.
+    Gather {
+        deposit: usize,
+    },
+    /// Bringing a load back to the yard.
+    Deliver,
+    /// Picking up material that has been set aside for a job.
+    Fetch {
+        material: Material,
+    },
+    Build,
+    /// Nothing to do, so taking a stroll.
+    Wander,
+}
+
+#[derive(Clone, Debug)]
+pub struct Villager {
+    /// Middle of the soles, in voxel units.
+    pub pos: Vec3,
+    pub previous: Vec3,
+    pub facing: Vec2,
+    pub activity: Activity,
+    pub carrying: Option<Material>,
+    /// Voxels this villager has promised to place.
+    pub edits: VecDeque<Edit>,
+    /// Picks clothes and hair.
+    pub look: u32,
+    /// True while swinging a tool.
+    pub working: bool,
+    route: VecDeque<IVec2>,
+    timer: f32,
+}
+
+impl Villager {
+    pub fn new(world: &World, c: IVec2, look: u32) -> Self {
+        let pos = foot(world, c);
+        Self {
+            pos,
+            previous: pos,
+            facing: Vec2::Y,
+            activity: Activity::Idle,
+            carrying: None,
+            edits: VecDeque::new(),
+            look,
+            working: false,
+            route: VecDeque::new(),
+            timer: 0.0,
+        }
+    }
+
+    pub fn cell(&self) -> IVec2 {
+        ivec2(self.pos.x.floor() as i32, self.pos.z.floor() as i32)
+    }
+
+    fn face(&mut self, c: IVec2) {
+        let d = c.as_vec2() + 0.5 - vec2(self.pos.x, self.pos.z);
+        if d.length_squared() > 0.01 {
+            self.facing = d.normalize();
+        }
+    }
+
+    /// Moves along the route. Returns true once there is nowhere left to go.
+    fn walk(&mut self, world: &World) -> bool {
+        let Some(&next) = self.route.front() else {
+            // Settle on to ground that was dug or filled underfoot.
+            let y = world.walk(self.cell()).floor as f32 + 1.0;
+            self.pos.y += (y - self.pos.y).clamp(-0.3, 0.3);
+            return true;
+        };
+        let goal = foot(world, next);
+        let flat = vec2(goal.x - self.pos.x, goal.z - self.pos.z);
+        let speed = match world.walk(self.cell()).kind {
+            WalkKind::Path => PATH_SPEED,
+            WalkKind::Ground => SPEED,
+            WalkKind::Obstacle => SPEED * 0.5,
+        };
+        let step = speed * STEP;
+        // Hop up and down single voxels, and climb anything taller at a steady pace.
+        let climb = (goal.y - self.pos.y).clamp(-0.35, 0.35);
+        self.pos.y += climb;
+        if flat.length() <= step {
+            self.pos.x = goal.x;
+            self.pos.z = goal.z;
+            if (goal.y - self.pos.y).abs() < 0.05 {
+                self.route.pop_front();
+            }
+        } else {
+            self.facing = flat.normalize();
+            let v = self.facing * step;
+            self.pos += vec3(v.x, 0.0, v.y);
+        }
+        false
+    }
+}
+
+fn foot(world: &World, c: IVec2) -> Vec3 {
+    vec3(
+        c.x as f32 + 0.5,
+        world.walk(c).floor as f32 + 1.0,
+        c.y as f32 + 0.5,
+    )
+}
+
+impl Settlement {
+    pub(super) fn tick_villager(&mut self, i: usize) {
+        let v = &mut self.villagers[i];
+        v.previous = v.pos;
+        v.working = false;
+        if !v.walk(&self.world) {
+            return;
+        }
+        match v.activity {
+            Activity::Idle => self.choose(i),
+            Activity::Gather { deposit } => self.gather(i, deposit),
+            Activity::Deliver => {
+                if let Some(m) = self.villagers[i].carrying.take() {
+                    *self.stock.of_mut(m) += LOAD;
+                }
+                self.villagers[i].activity = Activity::Idle;
+            }
+            Activity::Fetch { material } => {
+                let v = &mut self.villagers[i];
+                v.carrying = Some(material);
+                v.activity = Activity::Build;
+            }
+            Activity::Build => self.build(i),
+            Activity::Wander => {
+                let v = &mut self.villagers[i];
+                v.timer -= STEP;
+                if v.timer <= 0.0 {
+                    v.activity = Activity::Idle;
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, i: usize, goal: IVec2, reach: i32) {
+        let start = self.villagers[i].cell();
+        self.villagers[i].route = self.router.find(&self.world, start, goal, reach).into();
+    }
+
+    /// The nearest yard, or the hearth if every yard was erased.
+    fn nearest_yard(&self, from: IVec2) -> IVec2 {
+        self.blueprint
+            .pile_cells
+            .iter()
+            .copied()
+            .min_by_key(|c| (*c - from).length_squared())
+            .unwrap_or(self.hearth)
+    }
+
+    fn choose(&mut self, i: usize) {
+        let builders = self
+            .villagers
+            .iter()
+            .filter(|v| !v.edits.is_empty())
+            .count();
+        // Keep some people gathering, or a big plan would stall when the yard runs dry.
+        let enough = (self.villagers.len() * 2).div_ceil(3);
+        if builders < enough && self.take_job(i) {
+            return;
+        }
+        if self.take_deposit(i) {
+            return;
+        }
+        if self.take_job(i) {
+            return;
+        }
+        let near = self.villagers[i].cell();
+        let goal = near + ivec2(self.rng.range(-14, 14), self.rng.range(-14, 14));
+        let goal = goal.clamp(ivec2(4, 4), ivec2(super::SIZE.x - 5, super::SIZE.z - 5));
+        let v = &mut self.villagers[i];
+        v.activity = Activity::Wander;
+        v.timer = 1.0 + self.rng.unit() * 2.0;
+        if self.world.walk(goal).kind != WalkKind::Obstacle {
+            self.send(i, goal, 1);
+        }
+    }
+
+    /// Claims the next few voxels of the best building site.
+    fn take_job(&mut self, i: usize) -> bool {
+        let me = self.villagers[i].cell();
+        let mut crowd = vec![0usize; self.work.len()];
+        for v in &self.villagers {
+            if let Some(e) = v.edits.front()
+                && let Some(part) = self.blueprint.parts.get(&e.at)
+            {
+                crowd[part.site] += 1;
+            }
+        }
+        let best = (0..self.work.len())
+            .filter(|&w| {
+                let work = &self.work[w];
+                let Some(e) = work.edits.front() else {
+                    return false;
+                };
+                let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > 0);
+                supplied && self.is_clear(w) && crowd[w] < self.room_for_builders(w)
+            })
+            .min_by_key(|&w| (self.work[w].middle - me).length_squared());
+        let Some(w) = best else { return false };
+
+        let first = self.work[w].edits[0];
+        let material = first.voxel.material();
+        let mut edits = VecDeque::new();
+        while edits.len() < VOXELS_PER_LOAD {
+            match self.work[w].edits.front() {
+                Some(e) if e.voxel.material() == material => {
+                    edits.extend(self.work[w].edits.pop_front());
+                }
+                _ => break,
+            }
+        }
+        self.revision += 1;
+        self.villagers[i].edits = edits;
+        match material {
+            Some(m) => {
+                *self.stock.of_mut(m) -= 1;
+                self.villagers[i].activity = Activity::Fetch { material: m };
+                let yard = self.nearest_yard(me);
+                self.send(i, yard, 2);
+            }
+            None => self.villagers[i].activity = Activity::Build,
+        }
+        true
+    }
+
+    fn room_for_builders(&self, w: usize) -> usize {
+        let cells = self.blueprint.sites.get(w).map_or(0, |s| s.cells.len());
+        FEWEST_BUILDERS + cells / CELLS_PER_BUILDER
+    }
+
+    /// Whether every tree and boulder on a site has been cleared away.
+    fn is_clear(&self, w: usize) -> bool {
+        let open_air = self.blueprint.sites.get(w).is_some_and(|s| {
+            use super::blueprint::SiteKind::*;
+            matches!(s.kind, Path | Garden)
+        });
+        // Paths are laid around obstacles and patched up once those are gone.
+        open_air
+            || self.work[w]
+                .blocked_by
+                .iter()
+                .all(|d| self.world.deposits[*d].loads == 0)
+    }
+
+    fn build(&mut self, i: usize) {
+        let Some(&e) = self.villagers[i].edits.front() else {
+            let v = &mut self.villagers[i];
+            v.carrying = None;
+            v.activity = Activity::Idle;
+            return;
+        };
+        let me = self.villagers[i].cell();
+        let goal = cell_of(e.at);
+        if (goal - me).abs().max_element() > REACH {
+            self.send(i, goal, REACH - 1);
+            if !self.villagers[i].route.is_empty() {
+                return;
+            }
+        }
+        let v = &mut self.villagers[i];
+        v.face(goal);
+        v.working = true;
+        v.timer += STEP;
+        if v.timer >= SECONDS_PER_VOXEL {
+            v.timer = 0.0;
+            v.edits.pop_front();
+            self.apply(e);
+        }
+    }
+
+    /// Claims a load from a tree or boulder: whatever is in the way first, then what is scarce.
+    fn take_deposit(&mut self, i: usize) -> bool {
+        let me = self.villagers[i].cell();
+        let in_the_way: Vec<usize> = self
+            .work
+            .iter()
+            .flat_map(|w| w.blocked_by.iter().copied())
+            .collect();
+        let free = |id: &usize| {
+            let d = &self.world.deposits[*id];
+            d.loads > d.claimed
+        };
+        let distance = |id: &usize| (self.world.deposits[*id].cell - me).length_squared();
+        let mut pick = in_the_way.iter().copied().filter(free).min_by_key(distance);
+        if pick.is_none() {
+            // Stone is needed far less often than wood.
+            let (wood, stone) = (self.stock.wood, self.stock.stone);
+            let full = self.stock_limit();
+            let wanted = match (wood < full, stone < full / 2) {
+                (true, true) if stone * 2 < wood => Some(Material::Stone),
+                (true, _) => Some(Material::Wood),
+                (false, true) => Some(Material::Stone),
+                (false, false) => None,
+            };
+            let of = |m: Material| {
+                (0..self.world.deposits.len())
+                    .filter(free)
+                    .filter(|id| self.world.deposits[*id].material == m)
+                    .min_by_key(distance)
+            };
+            pick = wanted.and_then(|m| of(m).or_else(|| of(Material::Wood)));
+        }
+        let Some(id) = pick else { return false };
+        self.world.deposits[id].claimed += 1;
+        let v = &mut self.villagers[i];
+        v.activity = Activity::Gather { deposit: id };
+        v.timer = 0.0;
+        let d = &self.world.deposits[id];
+        let (goal, reach) = (d.cell, if d.material == Material::Stone { 6 } else { 2 });
+        self.send(i, goal, reach);
+        true
+    }
+
+    /// How much of each material the yards have room for.
+    pub fn stock_limit(&self) -> u32 {
+        (self.blueprint.pile_cells.len() as u32 * 3 / 2).max(60)
+    }
+
+    fn gather(&mut self, i: usize, id: usize) {
+        let d = &self.world.deposits[id];
+        let (cell, material) = (d.cell, d.material);
+        let v = &mut self.villagers[i];
+        v.face(cell);
+        v.working = true;
+        v.timer += STEP;
+        if v.timer < 2.6 {
+            return;
+        }
+        v.timer = 0.0;
+        v.carrying = Some(material);
+        v.activity = Activity::Deliver;
+        self.world.harvest(id);
+        let d = &mut self.world.deposits[id];
+        d.claimed -= 1;
+        if d.loads == 0 && self.work.iter().any(|w| w.blocked_by.contains(&id)) {
+            self.replan = true;
+        }
+        let yard = self.nearest_yard(self.villagers[i].cell());
+        self.send(i, yard, 2);
+    }
+}

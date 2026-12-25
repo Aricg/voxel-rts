@@ -1,0 +1,153 @@
+//! Command line options, mostly for demos and automated screenshots.
+
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+
+use crate::sim::plan::{Tool, stroke};
+use crate::sim::{SIZE, STEP, Settlement};
+
+const HELP: &str = "\
+Usage: voxel-rts [options]
+
+  --seed <number>       World to generate (default 7)
+  --demo                Start with a small village already painted
+  --skip <seconds>      Let the town run this long before the window opens
+  --view <yaw> <zoom>   Starting camera angle in degrees and distance in voxels
+  --focus <x> <z>       Voxel the camera starts over
+  --shot <file.png>     Save a picture and quit
+  --bench <seconds>     Measure the frame rate for this long, print it and quit
+  --no-vsync            Draw as fast as possible instead of matching the display";
+
+#[derive(Resource, Debug, Default)]
+pub struct Options {
+    seed: Option<u64>,
+    demo: bool,
+    skip: f32,
+    shot: Option<String>,
+    pub bench: Option<f32>,
+    pub no_vsync: bool,
+    pub view: Option<(f32, f32)>,
+    pub focus: Option<Vec2>,
+}
+
+impl Options {
+    pub fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut out = Self::default();
+        while let Some(flag) = args.next() {
+            let mut value = || args.next().ok_or(format!("{flag} needs a value\n\n{HELP}"));
+            let number = |s: String| {
+                s.parse::<f32>()
+                    .map_err(|_| format!("{s} is not a number\n\n{HELP}"))
+            };
+            match flag.as_str() {
+                "--seed" => {
+                    let s = value()?;
+                    out.seed = Some(
+                        s.parse()
+                            .map_err(|_| format!("{s} is not a seed\n\n{HELP}"))?,
+                    );
+                }
+                "--demo" => out.demo = true,
+                "--skip" => out.skip = number(value()?)?,
+                "--view" => out.view = Some((number(value()?)?, number(value()?)?)),
+                "--focus" => out.focus = Some(vec2(number(value()?)?, number(value()?)?)),
+                "--shot" => out.shot = Some(value()?),
+                "--bench" => out.bench = Some(number(value()?)?),
+                "--no-vsync" => out.no_vsync = true,
+                _ => return Err(HELP.into()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Generates the world and plays any requested lead-in.
+    pub fn start(&self) -> Settlement {
+        let mut town = Settlement::new(self.seed.unwrap_or(7));
+        if self.demo {
+            paint_demo(&mut town);
+        }
+        for _ in 0..(self.skip / STEP) as u32 {
+            town.tick();
+        }
+        town
+    }
+}
+
+/// A crossroads with homes that merge, stand apart, and get cut by a path.
+fn paint_demo(town: &mut Settlement) {
+    let c = ivec2(SIZE.x / 2, SIZE.z / 2);
+    let mut line = |tool, size, from: IVec2, to: IVec2| {
+        for p in stroke(c + from, c + to) {
+            town.paint(tool, p, size);
+        }
+    };
+    line(Tool::Path, 3, ivec2(-44, 11), ivec2(40, 11));
+    line(Tool::Path, 3, ivec2(-13, 11), ivec2(-13, -34));
+    line(Tool::Home, 9, ivec2(-26, 20), ivec2(-14, 20));
+    line(Tool::Home, 7, ivec2(-14, 20), ivec2(-14, 30));
+    line(Tool::Home, 9, ivec2(4, 21), ivec2(4, 21));
+    line(Tool::Home, 9, ivec2(-22, -6), ivec2(-22, -6));
+    line(Tool::Home, 7, ivec2(-22, -22), ivec2(-22, -16));
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Update, (take_shot, bench));
+}
+
+/// Times whole frames once the scene has settled, then prints a summary.
+fn bench(
+    options: Res<Options>,
+    time: Res<Time<Real>>,
+    window: Single<&Window>,
+    mut frames: Local<Vec<f32>>,
+    mut settled: Local<Option<f32>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    const WARM_UP: usize = 120;
+    let Some(seconds) = options.bench else { return };
+    frames.push(time.delta_secs() * 1000.0);
+    if frames.len() <= WARM_UP {
+        return;
+    }
+    let start = *settled.get_or_insert(time.elapsed_secs());
+    if time.elapsed_secs() - start < seconds {
+        return;
+    }
+    let (first, rest) = frames.split_at(WARM_UP);
+    let mut sorted = rest.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let at = |q: f32| sorted[((sorted.len() - 1) as f32 * q) as usize];
+    let mean = rest.iter().sum::<f32>() / rest.len() as f32;
+    println!(
+        "{}x{}, {} frames: {:.0} fps on average, {:.0} fps in the slowest 1%\n\
+         frame time: median {:.2} ms, 99% under {:.2} ms, worst {:.2} ms\n\
+         first {WARM_UP} frames: {:.0} ms in all, worst {:.0} ms",
+        window.physical_width(),
+        window.physical_height(),
+        rest.len(),
+        1000.0 / mean,
+        1000.0 / at(0.99),
+        at(0.5),
+        at(0.99),
+        at(1.0),
+        first.iter().sum::<f32>(),
+        first.iter().copied().fold(0.0, f32::max),
+    );
+    exit.write(AppExit::Success);
+}
+
+fn take_shot(mut commands: Commands, options: Res<Options>, mut frames: Local<u32>) {
+    let Some(path) = &options.shot else { return };
+    *frames += 1;
+    // Give meshes, shaders and shadows time to reach the screen.
+    if *frames == 60 {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path.clone()))
+            .observe(
+                |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+                    exit.write(AppExit::Success);
+                },
+            );
+    }
+}

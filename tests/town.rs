@@ -1,0 +1,219 @@
+//! The building rules and the villager loop, played without a window.
+
+use bevy::math::{IVec2, ivec2, ivec3};
+use voxel_rts::sim::blueprint::{Site, SiteKind};
+use voxel_rts::sim::plan::{Cell, Tool, stroke};
+use voxel_rts::sim::voxel::Voxel;
+use voxel_rts::sim::{STEP, Settlement};
+
+/// A quiet town that only does what the test paints.
+fn town() -> Settlement {
+    let mut t = Settlement::new(7);
+    t.growing = false;
+    t
+}
+
+fn drag(t: &mut Settlement, tool: Tool, size: i32, from: IVec2, to: IVec2) {
+    for c in stroke(t.hearth + from, t.hearth + to) {
+        t.paint(tool, c, size);
+    }
+}
+
+fn run(t: &mut Settlement, seconds: f32) {
+    for _ in 0..(seconds / STEP) as u32 {
+        t.tick();
+    }
+}
+
+/// Runs until nothing is left to build, and fails if that takes too long.
+fn finish(t: &mut Settlement) {
+    run(t, 1.0);
+    for _ in 0..1200 {
+        if t.work_left() == 0 {
+            return;
+        }
+        run(t, 1.0);
+    }
+    panic!(
+        "still {} voxels to build, stock {:?}",
+        t.work_left(),
+        t.stock
+    );
+}
+
+fn homes(t: &Settlement) -> Vec<Site> {
+    t.homes().map(|(_, s)| s.clone()).collect()
+}
+
+/// Every voxel in the blueprint exists in the world.
+fn assert_matches_blueprint(t: &Settlement) {
+    for (p, part) in &t.blueprint.parts {
+        assert_eq!(t.world.get(*p), part.voxel, "at {p}");
+    }
+}
+
+/// The two voxels above a home's floor at a cell.
+fn is_open(t: &Settlement, home: &Site, c: IVec2) -> bool {
+    (1..=2).all(|y| !t.world.get(ivec3(c.x, home.floor + y, c.y)).is_solid())
+}
+
+#[test]
+fn villagers_build_a_painted_home_with_walls_a_roof_and_a_door() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
+    finish(&mut t);
+    assert_matches_blueprint(&t);
+
+    let home = &homes(&t)[0];
+    assert_eq!(home.cells.len(), 81);
+    assert_eq!(
+        home.doors.len(),
+        1,
+        "a home nobody reaches still gets one door"
+    );
+    for c in &home.cells {
+        let covered =
+            (home.floor + 3..home.floor + 20).any(|y| t.world.get(ivec3(c.x, y, c.y)).is_solid());
+        assert!(covered, "no roof over {c}");
+    }
+}
+
+#[test]
+fn touching_homes_merge_into_one_building() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 9, ivec2(-26, 0), ivec2(-26, 0));
+    drag(&mut t, Tool::Home, 9, ivec2(-14, 0), ivec2(-14, 0));
+    finish(&mut t);
+    assert_eq!(homes(&t).len(), 2);
+    let wall = t.hearth + ivec2(-22, 1);
+    assert!(
+        !is_open(&t, &homes(&t)[0], wall),
+        "the first home ends in a wall here"
+    );
+
+    drag(&mut t, Tool::Home, 9, ivec2(-26, 0), ivec2(-14, 0));
+    finish(&mut t);
+    let merged = homes(&t);
+    assert_eq!(merged.len(), 1);
+    assert!(is_open(&t, &merged[0], wall), "the shared wall came down");
+    assert_matches_blueprint(&t);
+}
+
+#[test]
+fn a_path_opens_a_doorway_where_it_meets_a_wall() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
+    // Stops two voxels short of the wall at z = +4.
+    drag(&mut t, Tool::Path, 3, ivec2(-20, 20), ivec2(-20, 8));
+    finish(&mut t);
+    let home = &homes(&t)[0];
+    let front = t.hearth.y + 4;
+    assert!(
+        home.doors
+            .iter()
+            .any(|d| d.y == front && (d.x - t.hearth.x + 20).abs() <= 1)
+    );
+    for d in &home.doors {
+        assert!(is_open(&t, home, *d));
+    }
+    let step = ivec3(t.hearth.x - 20, home.floor, front + 1);
+    assert!(t.world.get(step).is_path(), "paved up to the door");
+}
+
+#[test]
+fn a_path_dragged_across_a_home_makes_a_door_on_each_side() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
+    drag(&mut t, Tool::Path, 3, ivec2(-20, 14), ivec2(-20, -14));
+    finish(&mut t);
+    let home = &homes(&t)[0];
+    let on = |z: i32| home.doors.iter().any(|d| d.y == t.hearth.y + z);
+    assert_eq!(home.cells.len(), 81, "the path did not cut the home");
+    assert!(on(4) && on(-4), "doors at {:?}", home.doors);
+}
+
+#[test]
+fn a_path_over_water_becomes_a_bridge() {
+    let mut t = town();
+    let c = voxel_rts::sim::all_cells()
+        .find(|c| (*c - ivec2(184, 158)).abs().max_element() < 6 && t.world.is_water(*c))
+        .expect("the lake");
+    t.paint(Tool::Home, c, 9);
+    assert_eq!(t.plan.get(c), Cell::Empty, "no homes on water");
+    t.paint(Tool::Path, c, 1);
+    run(&mut t, 0.2);
+    let deck = ivec3(c.x, t.world.surface(c), c.y);
+    assert_eq!(t.blueprint.parts[&deck].voxel, Voxel::Bridge);
+}
+
+#[test]
+fn erasing_a_home_restores_the_meadow() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 0), ivec2(-20, 0));
+    finish(&mut t);
+    drag(&mut t, Tool::Erase, 13, ivec2(-20, 0), ivec2(-20, 0));
+    finish(&mut t);
+    for dx in -7..=7 {
+        for dz in -7..=7 {
+            for y in 5..40 {
+                let p = ivec3(t.hearth.x - 20 + dx, y, t.hearth.y + dz);
+                assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
+            }
+        }
+    }
+}
+
+#[test]
+fn trees_and_boulders_are_cleared_before_building() {
+    let mut t = town();
+    let tree = t.world.deposits.iter().position(|d| {
+        d.voxels[0].1 != Voxel::Boulder && (d.cell - t.hearth).abs().max_element() < 45
+    });
+    let id = tree.expect("a tree near the start");
+    let c = t.world.deposits[id].cell;
+    t.paint(Tool::Home, c, 7);
+    finish(&mut t);
+    assert_eq!(t.world.deposits[id].loads, 0);
+    assert_eq!(homes(&t).len(), 1);
+    assert_matches_blueprint(&t);
+}
+
+#[test]
+fn the_town_grows_by_itself_but_not_where_the_player_erased() {
+    let mut t = Settlement::new(7);
+    drag(&mut t, Tool::Path, 3, ivec2(-40, 11), ivec2(30, 11));
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
+    // A strip along the street that should stay empty.
+    drag(&mut t, Tool::Erase, 7, ivec2(-40, 3), ivec2(-14, 3));
+    run(&mut t, 900.0);
+
+    let area: usize = homes(&t).iter().map(|s| s.cells.len()).sum();
+    assert!(homes(&t).len() >= 3, "only {} homes", homes(&t).len());
+    assert!(area > 300, "only {area} cells of home");
+    assert!(
+        homes(&t).iter().any(|s| s.level > 1),
+        "nothing gained a storey"
+    );
+    assert!(
+        t.villagers.len() > 12,
+        "only {} villagers",
+        t.villagers.len()
+    );
+    assert!(homes(&t).iter().all(|s| s.kind == SiteKind::Home));
+    for x in -40..=-14 {
+        assert_eq!(t.plan.get(t.hearth + ivec2(x, 3)), Cell::Empty);
+    }
+}
+
+#[test]
+fn the_same_seed_and_strokes_give_the_same_town() {
+    let play = || {
+        let mut t = Settlement::new(11);
+        drag(&mut t, Tool::Path, 3, ivec2(-30, 11), ivec2(30, 11));
+        drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-12, 20));
+        run(&mut t, 200.0);
+        let feet: Vec<_> = t.villagers.iter().map(|v| v.pos).collect();
+        (t.stock, feet, t.blueprint.parts.len())
+    };
+    assert_eq!(play(), play());
+}

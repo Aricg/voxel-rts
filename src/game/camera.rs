@@ -1,0 +1,140 @@
+//! An angled camera that circles a point on the ground.
+
+use bevy::input::gestures::PinchGesture;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::prelude::*;
+
+use super::Town;
+use super::options::Options;
+use crate::sim::SIZE;
+
+const NEAREST: f32 = 28.0;
+const FURTHEST: f32 = 330.0;
+
+/// Where the player wants to look, and where the camera currently is on its way there.
+#[derive(Component, Clone, Copy)]
+pub struct Rig {
+    goal: Pose,
+    now: Pose,
+}
+
+#[derive(Clone, Copy)]
+struct Pose {
+    focus: Vec3,
+    /// Radians around the vertical.
+    yaw: f32,
+    distance: f32,
+}
+
+impl Pose {
+    fn transform(&self) -> Transform {
+        // Look from higher up as the camera pulls back.
+        let t = ((self.distance - NEAREST) / (FURTHEST - NEAREST))
+            .clamp(0.0, 1.0)
+            .sqrt();
+        let pitch = (32.0 + 24.0 * t).to_radians();
+        let back = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z;
+        Transform::from_translation(self.focus + back * self.distance)
+            .looking_at(self.focus, Vec3::Y)
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Startup, setup).add_systems(Update, steer);
+}
+
+fn setup(mut commands: Commands, options: Res<Options>, town: Res<Town>) {
+    let focus = options.focus.unwrap_or(town.0.hearth.as_vec2());
+    let (yaw, distance) = options.view.unwrap_or((45.0, 120.0));
+    let y = town.0.world.surface(focus.as_ivec2()) as f32;
+    let pose = Pose {
+        focus: vec3(focus.x, y, focus.y),
+        yaw: yaw.to_radians(),
+        distance,
+    };
+    commands.spawn((
+        Camera3d::default(),
+        // A long lens keeps the toy-town look without losing depth.
+        Projection::Perspective(PerspectiveProjection {
+            fov: 30f32.to_radians(),
+            near: 1.0,
+            far: 1200.0,
+            ..default()
+        }),
+        DistanceFog {
+            color: Color::srgb(0.70, 0.82, 0.90),
+            falloff: FogFalloff::Linear {
+                start: 300.0,
+                end: 640.0,
+            },
+            ..default()
+        },
+        pose.transform(),
+        Rig {
+            goal: pose,
+            now: pose,
+        },
+    ));
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every input device is its own resource"
+)]
+fn steer(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut pinches: MessageReader<PinchGesture>,
+    town: Res<Town>,
+    mut rig: Single<(&mut Rig, &mut Transform)>,
+) {
+    let (rig, transform) = &mut *rig;
+    let dt = time.delta_secs();
+    let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
+        keys.any_pressed(plus) as i32 as f32 - keys.any_pressed(minus) as i32 as f32
+    };
+
+    let turn = keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32;
+    rig.goal.yaw += turn as f32 * 1.9 * dt;
+    if mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle) {
+        rig.goal.yaw -= motion.delta.x * 0.006;
+    }
+
+    let lines = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+    };
+    let pinch: f32 = pinches.read().map(|p| p.0).sum();
+    let zoom = (-lines * 0.12 - pinch * 1.2).exp();
+    rig.goal.distance = (rig.goal.distance * zoom).clamp(NEAREST, FURTHEST);
+
+    let push = vec3(
+        axis(
+            [KeyCode::KeyD, KeyCode::ArrowRight],
+            [KeyCode::KeyA, KeyCode::ArrowLeft],
+        ),
+        0.0,
+        axis(
+            [KeyCode::KeyS, KeyCode::ArrowDown],
+            [KeyCode::KeyW, KeyCode::ArrowUp],
+        ),
+    );
+    let pan = Quat::from_rotation_y(rig.goal.yaw) * push.normalize_or_zero();
+    let focus = rig.goal.focus + pan * rig.goal.distance * 0.75 * dt;
+    let edge = 8.0;
+    let x = focus.x.clamp(edge, SIZE.x as f32 - edge);
+    let z = focus.z.clamp(edge, SIZE.z as f32 - edge);
+    let y = town.0.world.surface(ivec2(x as i32, z as i32)) as f32;
+    rig.goal.focus = vec3(x, y, z);
+
+    // Ease towards the goal at the same rate whatever the frame rate.
+    let ease = 1.0 - (-9.0 * dt).exp();
+    let goal = rig.goal;
+    rig.now.focus = rig.now.focus.lerp(goal.focus, ease);
+    rig.now.yaw += (goal.yaw - rig.now.yaw) * ease;
+    rig.now.distance += (goal.distance - rig.now.distance) * ease;
+    **transform = rig.now.transform();
+}
