@@ -7,6 +7,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use super::brush::{Brush, colour};
 use super::{Clock, Town};
 use crate::sim::plan::Tool;
+use crate::sim::{PLAYER, RIVAL, Settlement, TeamId};
 
 const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
 const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
@@ -175,7 +176,8 @@ fn shortcuts(
         };
     }
     if keys.just_pressed(KeyCode::KeyG) {
-        town.0.growing = !town.0.growing;
+        let team = &mut town.0.teams[PLAYER];
+        team.growing = !team.growing;
     }
     if keys.just_pressed(KeyCode::KeyH) {
         town.0.fires.accidents = !town.0.fires.accidents;
@@ -207,6 +209,23 @@ fn highlight(
     }
 }
 
+/// One team's people, homes and stores.
+fn summary(t: &Settlement, team: TeamId) -> String {
+    let homes = match t.homes_of(team).count() {
+        1 => "1 home".to_string(),
+        n => format!("{n} homes"),
+    };
+    let hungry = if t.is_hungry(team) { " (hungry)" } else { "" };
+    let stock = t.teams[team].stock;
+    format!(
+        "{} villagers   {homes}   {} wood   {} stone   {} food{hungry}",
+        t.population(team),
+        stock.wood,
+        stock.stone,
+        stock.food,
+    )
+}
+
 fn show_numbers(
     town: Res<Town>,
     clock: Res<Clock>,
@@ -215,18 +234,7 @@ fn show_numbers(
     mut settings: Single<&mut Text, (With<Settings>, Without<Numbers>)>,
 ) {
     let t = &town.0;
-    let homes = match t.homes().count() {
-        1 => "1 home".to_string(),
-        n => format!("{n} homes"),
-    };
-    let hungry = if t.is_hungry() { " (hungry)" } else { "" };
-    let line = format!(
-        "{} villagers   {homes}   {} wood   {} stone   {} food{hungry}",
-        t.villagers.len(),
-        t.stock.wood,
-        t.stock.stone,
-        t.stock.food,
-    );
+    let line = summary(t, PLAYER);
     if numbers.0 != line {
         numbers.0 = line;
     }
@@ -235,8 +243,12 @@ fn show_numbers(
     } else {
         format!("Speed {}x", clock.speed)
     };
-    let growth = if t.growing { "growth on" } else { "growth off" };
-    let work = match t.work_left() {
+    let growth = if t.teams[PLAYER].growing {
+        "growth on"
+    } else {
+        "growth off"
+    };
+    let work = match t.work_left_for(PLAYER) {
         0 => "nothing left to build".into(),
         n => format!("{n} voxels to build"),
     };
@@ -244,8 +256,8 @@ fn show_numbers(
     let mut date = format!("{}, year {}", today.season.name(), today.year);
     if brush.tool == Tool::Farm && !today.is_sowing_time() {
         date += ", fields are sown again in spring";
-    } else if t.fields.harvested > 0 {
-        date += &format!(", {} food harvested", t.fields.harvested);
+    } else if t.teams[PLAYER].harvested > 0 {
+        date += &format!(", {} food harvested", t.teams[PLAYER].harvested);
     }
     let accidents = if t.fires.accidents {
         ""
@@ -256,6 +268,9 @@ fn show_numbers(
         "{date}\n{speed}, {growth}{accidents}, brush {}, {work}",
         brush.size()
     );
+    if t.teams.len() > RIVAL {
+        line += &format!("\nRival: {}", summary(t, RIVAL));
+    }
     if let Some(report) = t.fire_report() {
         line += &format!("\n{report}");
     }

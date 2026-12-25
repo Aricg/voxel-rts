@@ -50,8 +50,12 @@ pub enum Voxel {
     RoofBrown,
     RoofSlate,
     RoofThatch,
-    Ridge,
+    RidgeBlue,
+    RidgeRed,
     Chimney,
+    // Flags
+    ClothBlue,
+    ClothRed,
     // Town walls
     Rampart,
     // What a fire leaves behind
@@ -73,11 +77,36 @@ pub enum Material {
     Food,
 }
 
-pub const ROOFS: [Voxel; 4] = [
-    Voxel::RoofRed,
-    Voxel::RoofBrown,
-    Voxel::RoofSlate,
-    Voxel::RoofThatch,
+/// What a team builds with, so its town can be told apart from far away.
+pub struct Livery {
+    /// Roofs its homes choose from.
+    pub roofs: [Voxel; 4],
+    pub ridge: Voxel,
+    pub cloth: Voxel,
+}
+
+/// One livery per team: blue for the player and red for the rival.
+pub const LIVERIES: [Livery; 2] = [
+    Livery {
+        roofs: [
+            Voxel::RoofSlate,
+            Voxel::RoofBrown,
+            Voxel::RoofSlate,
+            Voxel::RoofThatch,
+        ],
+        ridge: Voxel::RidgeBlue,
+        cloth: Voxel::ClothBlue,
+    },
+    Livery {
+        roofs: [
+            Voxel::RoofRed,
+            Voxel::RoofBrown,
+            Voxel::RoofRed,
+            Voxel::RoofThatch,
+        ],
+        ridge: Voxel::RidgeRed,
+        cloth: Voxel::ClothRed,
+    },
 ];
 
 impl Voxel {
@@ -146,8 +175,8 @@ impl Voxel {
     pub fn material(self) -> Option<Material> {
         use Voxel::*;
         match self {
-            Floor | Timber | Plaster | RoofRed | RoofBrown | RoofSlate | RoofThatch | Ridge
-            | Fence => Some(Material::Wood),
+            Floor | Timber | Plaster | RoofRed | RoofBrown | RoofSlate | RoofThatch | RidgeBlue
+            | RidgeRed | Fence => Some(Material::Wood),
             Foundation | StoneWall | Chimney | Rampart | Well => Some(Material::Stone),
             _ => None,
         }
@@ -160,7 +189,8 @@ impl Voxel {
             RoofThatch | Straw => 0.9,
             WheatRipe => 0.8,
             RoofBrown => 0.6,
-            Needles | Branch | Timber | Ridge | Fence | StackWood | Barrel => 0.5,
+            Needles | Branch | Timber | RidgeBlue | RidgeRed | Fence | StackWood | Barrel
+            | ClothBlue | ClothRed => 0.5,
             Trunk | StackFood | Bush => 0.4,
             Leaves => 0.35,
             Plaster => 0.3,
@@ -215,7 +245,10 @@ impl Voxel {
             RoofBrown => [142, 92, 60],
             RoofSlate => [88, 104, 128],
             RoofThatch => [204, 164, 84],
-            Ridge => [112, 72, 54],
+            RidgeBlue => [44, 84, 176],
+            RidgeRed => [150, 34, 34],
+            ClothBlue => [48, 104, 214],
+            ClothRed => [212, 44, 40],
             Chimney => [128, 112, 106],
             Rampart => [164, 158, 150],
             Char => [44, 38, 36],

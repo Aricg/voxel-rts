@@ -6,19 +6,19 @@ use voxel_rts::sim::farm::Growth;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::Voxel;
-use voxel_rts::sim::{STEP, Settlement};
+use voxel_rts::sim::{PLAYER, RIVAL, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
     let mut t = Settlement::new(7);
-    t.growing = false;
+    t.teams[PLAYER].growing = false;
     t.fires.accidents = false;
     t
 }
 
 fn drag(t: &mut Settlement, tool: Tool, size: i32, from: IVec2, to: IVec2) {
-    for c in stroke(t.hearth + from, t.hearth + to) {
-        t.paint(tool, c, size);
+    for c in stroke(t.teams[PLAYER].hearth + from, t.teams[PLAYER].hearth + to) {
+        t.paint(PLAYER, tool, c, size);
     }
 }
 
@@ -40,7 +40,7 @@ fn finish(t: &mut Settlement) {
     panic!(
         "still {} voxels to build, stock {:?}",
         t.work_left(),
-        t.stock
+        t.teams[PLAYER].stock
     );
 }
 
@@ -88,7 +88,7 @@ fn touching_homes_merge_into_one_building() {
     drag(&mut t, Tool::Home, 9, ivec2(-14, 0), ivec2(-14, 0));
     finish(&mut t);
     assert_eq!(homes(&t).len(), 2);
-    let wall = t.hearth + ivec2(-22, 1);
+    let wall = t.teams[PLAYER].hearth + ivec2(-22, 1);
     assert!(
         !is_open(&t, &homes(&t)[0], wall),
         "the first home ends in a wall here"
@@ -110,16 +110,16 @@ fn a_path_opens_a_doorway_where_it_meets_a_wall() {
     drag(&mut t, Tool::Path, 3, ivec2(-20, 20), ivec2(-20, 8));
     finish(&mut t);
     let home = &homes(&t)[0];
-    let front = t.hearth.y + 4;
+    let front = t.teams[PLAYER].hearth.y + 4;
     assert!(
         home.doors
             .iter()
-            .any(|d| d.y == front && (d.x - t.hearth.x + 20).abs() <= 1)
+            .any(|d| d.y == front && (d.x - t.teams[PLAYER].hearth.x + 20).abs() <= 1)
     );
     for d in &home.doors {
         assert!(is_open(&t, home, *d));
     }
-    let step = ivec3(t.hearth.x - 20, home.floor, front + 1);
+    let step = ivec3(t.teams[PLAYER].hearth.x - 20, home.floor, front + 1);
     assert!(t.world.get(step).is_path(), "paved up to the door");
 }
 
@@ -130,7 +130,11 @@ fn a_path_dragged_across_a_home_makes_a_door_on_each_side() {
     drag(&mut t, Tool::Path, 3, ivec2(-20, 14), ivec2(-20, -14));
     finish(&mut t);
     let home = &homes(&t)[0];
-    let on = |z: i32| home.doors.iter().any(|d| d.y == t.hearth.y + z);
+    let on = |z: i32| {
+        home.doors
+            .iter()
+            .any(|d| d.y == t.teams[PLAYER].hearth.y + z)
+    };
     assert_eq!(home.cells.len(), 81, "the path did not cut the home");
     assert!(on(4) && on(-4), "doors at {:?}", home.doors);
 }
@@ -141,9 +145,9 @@ fn a_path_over_water_becomes_a_bridge() {
     let c = voxel_rts::sim::all_cells()
         .find(|c| (*c - ivec2(184, 158)).abs().max_element() < 6 && t.world.is_water(*c))
         .expect("the lake");
-    t.paint(Tool::Home, c, 9);
+    t.paint(PLAYER, Tool::Home, c, 9);
     assert_eq!(t.plan.get(c), Cell::Empty, "no homes on water");
-    t.paint(Tool::Path, c, 1);
+    t.paint(PLAYER, Tool::Path, c, 1);
     run(&mut t, 0.2);
     let deck = ivec3(c.x, t.world.surface(c), c.y);
     assert_eq!(t.blueprint.parts[&deck].voxel, Voxel::Bridge);
@@ -159,7 +163,11 @@ fn erasing_a_home_restores_the_meadow() {
     for dx in -7..=7 {
         for dz in -7..=7 {
             for y in 5..40 {
-                let p = ivec3(t.hearth.x - 20 + dx, y, t.hearth.y + dz);
+                let p = ivec3(
+                    t.teams[PLAYER].hearth.x - 20 + dx,
+                    y,
+                    t.teams[PLAYER].hearth.y + dz,
+                );
                 assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
             }
         }
@@ -170,11 +178,12 @@ fn erasing_a_home_restores_the_meadow() {
 fn trees_and_boulders_are_cleared_before_building() {
     let mut t = town();
     let tree = t.world.deposits.iter().position(|d| {
-        d.voxels[0].1 != Voxel::Boulder && (d.cell - t.hearth).abs().max_element() < 45
+        d.voxels[0].1 != Voxel::Boulder
+            && (d.cell - t.teams[PLAYER].hearth).abs().max_element() < 45
     });
     let id = tree.expect("a tree near the start");
     let c = t.world.deposits[id].cell;
-    t.paint(Tool::Home, c, 7);
+    t.paint(PLAYER, Tool::Home, c, 7);
     finish(&mut t);
     assert_eq!(t.world.deposits[id].loads, 0);
     assert_eq!(homes(&t).len(), 1);
@@ -204,7 +213,10 @@ fn the_town_grows_by_itself_but_not_where_the_player_erased() {
     );
     assert!(homes(&t).iter().all(|s| s.kind == SiteKind::Home));
     for x in -40..=-14 {
-        assert_eq!(t.plan.get(t.hearth + ivec2(x, 3)), Cell::Empty);
+        assert_eq!(
+            t.plan.get(t.teams[PLAYER].hearth + ivec2(x, 3)),
+            Cell::Empty
+        );
     }
 }
 
@@ -216,7 +228,7 @@ fn the_same_seed_and_strokes_give_the_same_town() {
         drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-12, 20));
         run(&mut t, 200.0);
         let feet: Vec<_> = t.villagers.iter().map(|v| v.pos).collect();
-        (t.stock, feet, t.blueprint.parts.len())
+        (t.teams[PLAYER].stock, feet, t.blueprint.parts.len())
     };
     assert_eq!(play(), play());
 }
@@ -242,7 +254,7 @@ fn gates(t: &Settlement) -> Vec<IVec2> {
 fn a_wall_and_a_path_that_cross_make_a_gate_whichever_comes_first() {
     for wall_first in [true, false] {
         let mut t = town();
-        t.stock.stone = 400;
+        t.teams[PLAYER].stock.stone = 400;
         for wall in [wall_first, !wall_first] {
             if wall {
                 drag(&mut t, Tool::Wall, 3, ivec2(-20, -16), ivec2(-20, 16));
@@ -254,7 +266,7 @@ fn a_wall_and_a_path_that_cross_make_a_gate_whichever_comes_first() {
         assert_matches_blueprint(&t);
         assert_eq!(gates(&t).len(), 9);
         for z in -16..=16 {
-            let c = t.hearth + ivec2(-20, z);
+            let c = t.teams[PLAYER].hearth + ivec2(-20, z);
             let low = t.world.walk(c).floor as i32 == t.world.surface(c);
             assert_eq!(low, z.abs() <= 1, "at {z}");
         }
@@ -271,19 +283,22 @@ fn a_ring_wall_that_no_path_crosses_gets_one_gate() {
     run(&mut t, 0.2);
     let g = gates(&t);
     assert_eq!(g.len(), 9, "the path's gate is enough");
-    assert!(g.iter().all(|c| (c.x - t.hearth.x).abs() <= 1));
+    assert!(
+        g.iter()
+            .all(|c| (c.x - t.teams[PLAYER].hearth.x).abs() <= 1)
+    );
 }
 
 #[test]
 fn erasing_a_wall_restores_the_meadow() {
     let mut t = town();
-    t.stock.stone = 200;
+    t.teams[PLAYER].stock.stone = 200;
     drag(&mut t, Tool::Wall, 3, ivec2(-20, -8), ivec2(-20, 8));
     finish(&mut t);
     drag(&mut t, Tool::Erase, 9, ivec2(-20, -10), ivec2(-20, 10));
     finish(&mut t);
-    for c in voxel_rts::sim::plan::stamp(t.hearth + ivec2(-20, 0), 27) {
-        if (c.x - t.hearth.x + 20).abs() <= 4 {
+    for c in voxel_rts::sim::plan::stamp(t.teams[PLAYER].hearth + ivec2(-20, 0), 27) {
+        if (c.x - t.teams[PLAYER].hearth.x + 20).abs() <= 4 {
             for y in 5..40 {
                 let p = ivec3(c.x, y, c.y);
                 assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
@@ -331,7 +346,7 @@ fn a_path_cuts_a_lane_through_a_field_and_opens_its_fence() {
     assert_eq!(fields.count(), 2);
     assert!(fences(&t) < before);
     for z in -7..=7 {
-        let c = t.hearth + ivec2(-22, z);
+        let c = t.teams[PLAYER].hearth + ivec2(-22, z);
         assert!(t.world.get(ivec3(c.x, t.world.surface(c), c.y)).is_path());
     }
 }
@@ -358,7 +373,7 @@ fn erasing_a_field_restores_the_meadow() {
     run(&mut t, 120.0);
     drag(&mut t, Tool::Erase, 15, ivec2(-22, 0), ivec2(-22, 0));
     finish(&mut t);
-    for c in voxel_rts::sim::plan::stamp(t.hearth + ivec2(-22, 0), 15) {
+    for c in voxel_rts::sim::plan::stamp(t.teams[PLAYER].hearth + ivec2(-22, 0), 15) {
         for y in 5..40 {
             let p = ivec3(c.x, y, c.y);
             assert_eq!(t.world.get(p), t.world.natural(p), "at {p}");
@@ -412,11 +427,14 @@ fn villagers_bring_the_harvest_in_and_sow_again_next_year() {
     drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
     run_to(&mut t, Season::Autumn);
     assert!(t.fields.crops().all(|c| c.growth == Growth::Ripe));
-    let (beds, before) = (t.fields.crops().count() as u32, t.stock.food);
+    let (beds, before) = (t.fields.crops().count() as u32, t.teams[PLAYER].stock.food);
     run_to(&mut t, Season::Winter);
     assert!(t.fields.crops().all(|c| c.growth == Growth::Stubble));
-    assert!(t.fields.harvested >= beds / 2);
-    assert_eq!(t.stock.food, before + t.fields.harvested);
+    assert!(t.teams[PLAYER].harvested >= beds / 2);
+    assert_eq!(
+        t.teams[PLAYER].stock.food,
+        before + t.teams[PLAYER].harvested
+    );
     run_to(&mut t, Season::Summer);
     let sown =
         |c: &voxel_rts::sim::farm::Crop| matches!(c.growth, Growth::Growing(_) | Growth::Ripe);
@@ -430,10 +448,10 @@ fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
     drag(&mut t, Tool::Home, 15, ivec2(24, 0), ivec2(24, 0));
     run(&mut t, 600.0);
     let people = t.villagers.len();
-    assert!(t.mouths() > 0, "only {people} villagers");
-    assert!(t.stock.food < 40);
-    t.stock.food = 0;
-    assert!(t.is_hungry());
+    assert!(t.mouths(PLAYER) > 0, "only {people} villagers");
+    assert!(t.teams[PLAYER].stock.food < 40);
+    t.teams[PLAYER].stock.food = 0;
+    assert!(t.is_hungry(PLAYER));
     run(&mut t, 60.0);
     assert_eq!(t.villagers.len(), people);
 }
@@ -483,7 +501,7 @@ fn villagers_save_most_of_a_burning_home_and_rebuild_the_rest() {
 fn a_town_wall_stops_a_fire_that_would_jump_the_gap() {
     let lost_beyond = |wall: bool| {
         let mut t = town();
-        t.stock.stone = 400;
+        t.teams[PLAYER].stock.stone = 400;
         if wall {
             drag(&mut t, Tool::Wall, 3, ivec2(-20, -15), ivec2(-20, 15));
             finish(&mut t);
@@ -492,7 +510,7 @@ fn a_town_wall_stops_a_fire_that_would_jump_the_gap() {
         // Loose straw on both sides, with three bare voxels in between.
         let straw = |t: &mut Settlement, from: i32, to: i32| {
             for i in 0..(to - from) * 21 {
-                let c = t.hearth + ivec2(from + i / 21, i % 21 - 10);
+                let c = t.teams[PLAYER].hearth + ivec2(from + i / 21, i % 21 - 10);
                 let p = ivec3(c.x, t.world.ground(c) + 1, c.y);
                 t.world.set(p, Voxel::Straw);
             }
@@ -504,7 +522,7 @@ fn a_town_wall_stops_a_fire_that_would_jump_the_gap() {
         }
         drag(&mut t, Tool::Fire, 3, ivec2(-23, -10), ivec2(-23, 10));
         burn_out(&mut t);
-        let beyond = voxel_rts::sim::all_cells().filter(|c| c.x > t.hearth.x - 19);
+        let beyond = voxel_rts::sim::all_cells().filter(|c| c.x > t.teams[PLAYER].hearth.x - 19);
         let kept = beyond.filter(|c| {
             let p = ivec3(c.x, t.world.ground(*c) + 1, c.y);
             t.world.get(p) == Voxel::Straw
@@ -518,7 +536,7 @@ fn a_town_wall_stops_a_fire_that_would_jump_the_gap() {
 #[test]
 fn a_burnt_tree_leaves_a_stump_and_grows_back() {
     let mut t = town();
-    let far = |c: IVec2| (c - t.hearth).abs().max_element() > 70;
+    let far = |c: IVec2| (c - t.teams[PLAYER].hearth).abs().max_element() > 70;
     let wooden = |d: &voxel_rts::sim::world::Deposit| d.voxels[0].1 != Voxel::Boulder;
     let deposits = t.world.deposits.iter();
     let id = deposits
@@ -527,11 +545,92 @@ fn a_burnt_tree_leaves_a_stump_and_grows_back() {
         .expect("a tree in the woods");
     let c = t.world.deposits[id].cell;
     t.villagers.clear();
-    t.paint(Tool::Fire, c, 5);
+    t.paint(PLAYER, Tool::Fire, c, 5);
     burn_out(&mut t);
     let foot = ivec3(c.x, t.world.ground(c) + 1, c.y);
     assert_eq!(t.world.deposits[id].loads, 0);
     assert_eq!(t.world.get(foot), Voxel::Char);
     run(&mut t, 420.0);
     assert_eq!(t.world.get(foot), Voxel::Trunk);
+}
+
+/// Two towns, where the player's does nothing unless the test paints.
+fn rivals() -> Settlement {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.fires.accidents = false;
+    t
+}
+
+#[test]
+fn the_rival_builds_a_town_of_its_own_and_leaves_the_player_alone() {
+    let mut t = rivals();
+    let before: Vec<IVec2> = t.plan.cells_of(Cell::Yard).collect();
+    run(&mut t, 900.0);
+    let kinds = |kind: SiteKind| {
+        let sites = t.blueprint.sites.iter();
+        sites.filter(|s| s.team == RIVAL && s.kind == kind).count()
+    };
+    assert!(kinds(SiteKind::Home) >= 4, "{}", kinds(SiteKind::Home));
+    assert!(kinds(SiteKind::Path) >= 1);
+    assert!(kinds(SiteKind::Farm) >= 1);
+    assert!(t.population(RIVAL) > 12, "only {}", t.population(RIVAL));
+    assert_eq!(t.population(PLAYER), 6);
+    assert_eq!(t.homes_of(PLAYER).count(), 0);
+    for c in before {
+        assert_eq!(t.plan.get(c), Cell::Yard);
+    }
+}
+
+#[test]
+fn neither_team_can_paint_on_or_against_the_others_ground() {
+    let mut t = rivals();
+    t.teams[RIVAL].growing = false;
+    let c = t.teams[RIVAL].hearth;
+    // The first yard reaches seven cells from the hearth, and four more stay open.
+    for tool in [Tool::Home, Tool::Path, Tool::Wall, Tool::Erase] {
+        assert!(!t.paint(PLAYER, tool, c, 21), "{tool:?}");
+    }
+    t.paint(PLAYER, Tool::Fire, c, 15);
+    assert!(t.fires.is_empty());
+    assert!(t.paint(PLAYER, Tool::Path, c - ivec2(12, 0), 1));
+    assert_eq!(t.plan.owner(c - ivec2(12, 0)), Some(PLAYER));
+    assert!(!t.paint(RIVAL, Tool::Erase, c - ivec2(12, 0), 1));
+}
+
+#[test]
+fn each_team_builds_with_its_own_people_and_stores() {
+    let mut t = rivals();
+    let far = t.teams[RIVAL].stock;
+    let c = t.teams[PLAYER].hearth - ivec2(20, 0);
+    t.paint(PLAYER, Tool::Home, c, 9);
+    t.villagers.retain(|v| v.team == PLAYER);
+    run(&mut t, 1.0);
+    assert!(t.work_left_for(PLAYER) > 0);
+    for _ in 0..600 {
+        if t.work_left_for(PLAYER) == 0 {
+            break;
+        }
+        // Newcomers would soon take the place of the rival's people.
+        t.villagers.retain(|v| v.team == PLAYER);
+        run(&mut t, 1.0);
+    }
+    assert_eq!(t.work_left_for(PLAYER), 0);
+    assert_eq!(t.homes_of(PLAYER).count(), 1);
+    assert_eq!(t.teams[RIVAL].stock, far);
+    assert!(
+        t.work_left_for(RIVAL) > 0,
+        "somebody built the rival's plans"
+    );
+}
+
+#[test]
+fn a_game_against_the_rival_can_be_replayed() {
+    let play = || {
+        let mut t = Settlement::with_rival(11);
+        run(&mut t, 240.0);
+        let feet: Vec<_> = t.villagers.iter().map(|v| v.pos).collect();
+        (t.teams[RIVAL].stock, feet, t.blueprint.parts.len())
+    };
+    assert_eq!(play(), play());
 }

@@ -1,8 +1,13 @@
-//! What the player has painted. One entry per ground cell.
+//! What the teams have painted. One entry per ground cell, which belongs to one team.
 
 use bevy::math::{IVec2, ivec2};
 
+use super::TeamId;
 use super::world::{CELLS, World, cell_index, in_map};
+
+/// Open ground that always stays between two teams. It is wider than the reach of any building
+/// rule, so neighbours never share a door, a fence or an eave.
+pub const BORDER: i32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Cell {
@@ -43,8 +48,10 @@ pub struct Memory {
 pub struct Plan {
     cells: Vec<Cell>,
     pub memory: Vec<Memory>,
-    /// Cells the player erased. The settlement does not grow back into them by itself.
-    kept_clear: Vec<bool>,
+    /// The team that painted each cell last. It stays after erasing, so the same team tidies up.
+    owner: Vec<Option<u8>>,
+    /// Cells a team erased, one bit per team. That town does not grow back into them by itself.
+    kept_clear: Vec<u8>,
 }
 
 impl Default for Plan {
@@ -52,7 +59,8 @@ impl Default for Plan {
         Self {
             cells: vec![Cell::Empty; CELLS],
             memory: vec![Memory::default(); CELLS],
-            kept_clear: vec![false; CELLS],
+            owner: vec![None; CELLS],
+            kept_clear: vec![0; CELLS],
         }
     }
 }
@@ -66,8 +74,31 @@ impl Plan {
         }
     }
 
-    pub fn is_kept_clear(&self, c: IVec2) -> bool {
-        self.kept_clear[cell_index(c)]
+    pub fn is_kept_clear(&self, team: TeamId, c: IVec2) -> bool {
+        self.kept_clear[cell_index(c)] & (1 << team) != 0
+    }
+
+    /// Whose painted ground this is.
+    pub fn owner(&self, c: IVec2) -> Option<TeamId> {
+        if self.get(c) == Cell::Empty {
+            return None;
+        }
+        self.owner[cell_index(c)].map(TeamId::from)
+    }
+
+    /// Whoever painted here or right beside here last, even if it was erased since.
+    pub fn last_owner(&self, c: IVec2) -> Option<TeamId> {
+        let mut near = stamp(c, 7);
+        near.sort_by_key(|q| (*q - c).length_squared());
+        let owner = near.into_iter().find_map(|q| self.owner[cell_index(q)]);
+        owner.map(TeamId::from)
+    }
+
+    /// Whether a team may paint here, which it may not on or right next to another team's ground.
+    pub fn is_open_to(&self, team: TeamId, c: IVec2) -> bool {
+        stamp(c, BORDER * 2 + 1)
+            .into_iter()
+            .all(|q| self.owner(q).is_none_or(|o| o == team))
     }
 
     /// Cells of one kind, in map order.
@@ -75,17 +106,21 @@ impl Plan {
         super::all_cells().filter(move |c| self.cells[cell_index(*c)] == kind)
     }
 
-    /// Paints a square stamp. Returns whether anything changed.
+    /// Paints for one team. Returns whether anything changed.
     ///
     /// Buildings always win over paths, so a path dragged through a house stops at one wall and
     /// carries on from the other. Fields give way to everything: a path cuts a lane through them,
     /// and they never cover what is already there. A path and a wall that cross make a gate,
-    /// whichever came first. Only paths may cross water, where they become bridges.
-    pub fn paint(&mut self, world: &World, tool: Tool, cells: &[IVec2]) -> bool {
+    /// whichever came first. Only paths may cross water, where they become bridges. Nothing
+    /// changes on or right beside another team's ground.
+    pub fn paint(&mut self, world: &World, team: TeamId, tool: Tool, cells: &[IVec2]) -> bool {
         let mut changed = false;
         for &c in cells {
             // Keep a margin so eaves and gardens stay on the map.
             if c.x < 4 || c.y < 4 || c.x >= super::SIZE.x - 4 || c.y >= super::SIZE.z - 4 {
+                continue;
+            }
+            if !self.is_open_to(team, c) {
                 continue;
             }
             let i = cell_index(c);
@@ -102,9 +137,14 @@ impl Plan {
                 Tool::Yard if !world.is_water(c) => Cell::Yard,
                 _ => old,
             };
-            self.kept_clear[i] = tool == Tool::Erase;
+            if tool == Tool::Erase {
+                self.kept_clear[i] |= 1 << team;
+            } else {
+                self.kept_clear[i] &= !(1 << team);
+            }
             if new != old {
                 self.cells[i] = new;
+                self.owner[i] = Some(team as u8);
                 self.memory[i] = Memory::default();
                 changed = true;
             }

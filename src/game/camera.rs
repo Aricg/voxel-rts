@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 use super::Town;
 use super::options::{Canvas, Options};
-use crate::sim::SIZE;
+use crate::sim::{PLAYER, SIZE};
 
 const NEAREST: f32 = 28.0;
 const FURTHEST: f32 = 330.0;
@@ -50,7 +50,9 @@ fn setup(
     town: Res<Town>,
     canvas: Option<Res<Canvas>>,
 ) {
-    let focus = options.focus.unwrap_or(town.0.hearth.as_vec2());
+    let focus = options
+        .focus
+        .unwrap_or(town.0.teams[PLAYER].hearth.as_vec2());
     let (yaw, distance) = options.view.unwrap_or((45.0, 120.0));
     let y = town.0.world.surface(focus.as_ivec2()) as f32;
     let pose = Pose {

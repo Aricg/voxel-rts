@@ -8,7 +8,7 @@ use super::blueprint::{SiteKind, cell_of};
 use super::season::Calendar;
 use super::voxel::{Material, Voxel};
 use super::world::{WalkKind, World};
-use super::{Edit, STEP, Settlement, VOXELS_PER_LOAD};
+use super::{Edit, STEP, Settlement, Stock, TeamId, VOXELS_PER_LOAD};
 
 const SPEED: f32 = 6.5;
 const PATH_SPEED: f32 = 10.5;
@@ -49,6 +49,7 @@ pub enum Activity {
 
 #[derive(Clone, Debug)]
 pub struct Villager {
+    pub team: TeamId,
     /// Middle of the soles, in voxel units.
     pub pos: Vec3,
     pub previous: Vec3,
@@ -77,9 +78,10 @@ pub struct Villager {
 }
 
 impl Villager {
-    pub fn new(world: &World, c: IVec2, look: u32) -> Self {
+    pub fn new(world: &World, team: TeamId, c: IVec2, look: u32) -> Self {
         let pos = foot(world, c);
         Self {
+            team,
             pos,
             previous: pos,
             facing: Vec2::Y,
@@ -195,7 +197,8 @@ fn foot(world: &World, c: IVec2) -> Vec3 {
 
 impl Settlement {
     pub(super) fn tick_villager(&mut self, i: usize) {
-        let hunger = if self.is_hungry() { 0.75 } else { 1.0 };
+        let team = self.villagers[i].team;
+        let hunger = if self.is_hungry(team) { 0.75 } else { 1.0 };
         let v = &mut self.villagers[i];
         let hurry = if v.is_firefighter() { 1.5 } else { 1.0 };
         let pace = Calendar::at(self.elapsed).pace() * hunger * hurry;
@@ -210,9 +213,9 @@ impl Settlement {
             Activity::Deliver => {
                 if let Some(m) = self.villagers[i].carrying.take() {
                     let load = self.villagers[i].load;
-                    *self.stock.of_mut(m) += load;
+                    *self.teams[team].stock.of_mut(m) += load;
                     if m == Material::Food {
-                        self.fields.harvested += load;
+                        self.teams[team].harvested += load;
                     }
                 }
                 self.villagers[i].activity = Activity::Idle;
@@ -243,14 +246,12 @@ impl Settlement {
         !self.villagers[i].route.is_empty()
     }
 
-    /// The nearest yard, or the hearth if every yard was erased.
-    pub(super) fn nearest_yard(&self, from: IVec2) -> IVec2 {
-        self.blueprint
-            .pile_cells
-            .iter()
-            .copied()
+    /// The nearest yard of a villager's own team, or the hearth if every yard was erased.
+    pub(super) fn nearest_yard(&self, i: usize) -> IVec2 {
+        let (team, from) = (self.villagers[i].team, self.villagers[i].cell());
+        self.pile_cells(team)
             .min_by_key(|c| (*c - from).length_squared())
-            .unwrap_or(self.hearth)
+            .unwrap_or(self.teams[team].hearth)
     }
 
     fn choose(&mut self, i: usize) {
@@ -261,13 +262,10 @@ impl Settlement {
         if self.take_field_work(i) {
             return;
         }
-        let builders = self
-            .villagers
-            .iter()
-            .filter(|v| !v.edits.is_empty())
-            .count();
+        let team = self.villagers[i].team;
+        let builders = self.people(team).filter(|v| !v.edits.is_empty()).count();
         // Keep some people gathering, or a big plan would stall when the yard runs dry.
-        let enough = (self.villagers.len() * 2).div_ceil(3);
+        let enough = (self.population(team) * 2).div_ceil(3);
         if builders < enough && self.take_job(i) {
             return;
         }
@@ -291,6 +289,8 @@ impl Settlement {
     /// Claims the next few voxels of the best building site.
     fn take_job(&mut self, i: usize) -> bool {
         let me = self.villagers[i].cell();
+        let team = self.villagers[i].team;
+        let stock = self.teams[team].stock;
         let mut crowd = vec![0usize; self.work.len()];
         for v in &self.villagers {
             if let Some(e) = v.edits.front()
@@ -302,11 +302,14 @@ impl Settlement {
         let best = (0..self.work.len())
             .filter(|&w| {
                 let work = &self.work[w];
+                if work.team != team {
+                    return false;
+                }
                 let Some(e) = work.edits.front() else {
                     return false;
                 };
                 let spare = if self.is_wall(w) { KEPT_FROM_WALLS } else { 0 };
-                let supplied = e.voxel.material().is_none_or(|m| self.stock.of(m) > spare);
+                let supplied = e.voxel.material().is_none_or(|m| stock.of(m) > spare);
                 supplied
                     && !self.fires.hot.contains(&w)
                     && self.is_clear(w)
@@ -341,9 +344,9 @@ impl Settlement {
         self.villagers[i].edits = edits;
         match material {
             Some(m) => {
-                *self.stock.of_mut(m) -= 1;
+                *self.teams[team].stock.of_mut(m) -= 1;
                 self.villagers[i].activity = Activity::Fetch { material: m };
-                let yard = self.nearest_yard(me);
+                let yard = self.nearest_yard(i);
                 self.send(i, yard, 2);
             }
             None => self.villagers[i].activity = Activity::Build,
@@ -397,9 +400,11 @@ impl Settlement {
     /// Claims a load from a tree or boulder: whatever is in the way first, then what is scarce.
     fn take_deposit(&mut self, i: usize) -> bool {
         let me = self.villagers[i].cell();
+        let team = self.villagers[i].team;
         let in_the_way: Vec<usize> = self
             .work
             .iter()
+            .filter(|w| w.team == team)
             .flat_map(|w| w.blocked_by.iter().copied())
             .collect();
         let free = |id: &usize| {
@@ -410,8 +415,8 @@ impl Settlement {
         let mut pick = in_the_way.iter().copied().filter(free).min_by_key(distance);
         if pick.is_none() {
             // Stone is needed far less often than wood.
-            let (wood, stone) = (self.stock.wood, self.stock.stone);
-            let full = self.stock_limit();
+            let Stock { wood, stone, .. } = self.teams[team].stock;
+            let full = self.stock_limit(team);
             let wanted = match (wood < full, stone < full / 2) {
                 (true, true) if stone * 2 < wood => Some(Material::Stone),
                 (true, _) => Some(Material::Wood),
@@ -437,9 +442,9 @@ impl Settlement {
         true
     }
 
-    /// How much of each material the yards have room for.
-    pub fn stock_limit(&self) -> u32 {
-        (self.blueprint.pile_cells.len() as u32 * 3 / 2).max(60)
+    /// How much of each material a team's yards have room for.
+    pub fn stock_limit(&self, team: TeamId) -> u32 {
+        (self.pile_cells(team).count() as u32 * 3 / 2).max(60)
     }
 
     fn gather(&mut self, i: usize, id: usize) {
@@ -466,7 +471,7 @@ impl Settlement {
         if d.loads == 0 && self.work.iter().any(|w| w.blocked_by.contains(&id)) {
             self.replan = true;
         }
-        let yard = self.nearest_yard(self.villagers[i].cell());
+        let yard = self.nearest_yard(i);
         self.send(i, yard, 2);
     }
 }

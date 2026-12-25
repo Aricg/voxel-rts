@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use bevy::math::{IVec2, ivec2, ivec3};
 use bevy::platform::collections::{HashMap, HashSet};
 
+use super::TeamId;
 use super::blueprint::{Blueprint, Depth, Phase, SIDES, Site, SiteKind, at};
 use super::plan::{Cell, Plan, stamp};
 use super::rng::hash;
-use super::voxel::Voxel;
+use super::voxel::{LIVERIES, Voxel};
 use super::world::{CELLS, World, cell_index, in_map};
 
 /// Height above the highest ground nearby, so the top stays fairly level on a slope.
@@ -27,13 +28,13 @@ const BETWEEN_TOWERS: i32 = 22;
 const STRETCH: i32 = 16;
 
 impl Blueprint {
-    pub(super) fn walls(&mut self, world: &World, plan: &Plan, hearth: Option<IVec2>) {
+    pub(super) fn walls(&mut self, world: &World, plan: &Plan, hearths: &[IVec2]) {
         let mut cells: Vec<IVec2> = plan.cells_of(Cell::Wall).collect();
         cells.extend(plan.cells_of(Cell::Gate));
         if cells.is_empty() {
             return;
         }
-        let gates = find_gates(world, plan, hearth);
+        let gates = find_gates(world, plan, hearths);
         let depth = Depth::new(&cells);
         let mut tops: HashMap<IVec2, i32> = HashMap::default();
         for &c in &cells {
@@ -59,12 +60,14 @@ impl Blueprint {
             }
         }
 
-        let mut stretches: BTreeMap<(i32, i32), Vec<IVec2>> = BTreeMap::new();
+        let mut stretches: BTreeMap<(TeamId, i32, i32), Vec<IVec2>> = BTreeMap::new();
         for c in cells {
             let s = c.div_euclid(ivec2(STRETCH, STRETCH));
-            stretches.entry((s.y, s.x)).or_default().push(c);
+            // The foot of a tower may stand just outside what was painted.
+            let team = plan.owner(c).or(plan.last_owner(c)).unwrap_or_default();
+            stretches.entry((team, s.y, s.x)).or_default().push(c);
         }
-        for cells in stretches.into_values() {
+        for ((team, ..), cells) in stretches {
             let site = self.sites.len();
             for &c in &cells {
                 let (ground, top) = (world.surface(c), tops[&c]);
@@ -95,11 +98,12 @@ impl Blueprint {
                     }
                     for (x, y) in [(1, 5), (2, 5), (1, 4), (2, 4), (3, 5)] {
                         let p = ivec3(c.x + x, top + y, c.y);
-                        self.put(p, Voxel::RoofRed, site, Phase::Details);
+                        self.put(p, LIVERIES[team].cloth, site, Phase::Details);
                     }
                 }
             }
             self.sites.push(Site {
+                team,
                 kind: SiteKind::Wall,
                 floor: world.surface(cells[0]),
                 doors: cells
@@ -165,7 +169,7 @@ fn find_towers(
 }
 
 /// Every cell of wall that stands open at ground level.
-fn find_gates(world: &World, plan: &Plan, hearth: Option<IVec2>) -> HashSet<IVec2> {
+fn find_gates(world: &World, plan: &Plan, hearths: &[IVec2]) -> HashSet<IVec2> {
     let crossings: Vec<IVec2> = plan.cells_of(Cell::Gate).collect();
     let mut gates: HashSet<IVec2> = crossings.iter().copied().collect();
     // A path that stops inside the wall still gets a gate all the way through.
@@ -185,7 +189,7 @@ fn find_gates(world: &World, plan: &Plan, hearth: Option<IVec2>) -> HashSet<IVec
     }
     // Walls that shut the town in, with no path out, get a gate anyway. Rings inside rings each
     // need their own.
-    if let Some(hearth) = hearth {
+    for &hearth in hearths {
         for _ in 0..4 {
             match postern(world, plan, &gates, hearth) {
                 Some(lane) => gates.extend(lane),

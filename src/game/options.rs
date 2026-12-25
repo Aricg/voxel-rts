@@ -5,12 +5,13 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
 use crate::sim::plan::{Tool, stroke};
-use crate::sim::{SIZE, STEP, Settlement};
+use crate::sim::{PLAYER, STEP, Settlement};
 
 const HELP: &str = "\
 Usage: voxel-rts [options]
 
   --seed <number>       World to generate (default 7)
+  --solo                Play without a rival town
   --demo                Start with a small village already painted
   --skip <seconds>      Let the town run this long before the window opens
   --fire <seconds>      Then set light to a home and let it burn this long
@@ -23,6 +24,7 @@ Usage: voxel-rts [options]
 #[derive(Resource, Debug, Default)]
 pub struct Options {
     seed: Option<u64>,
+    solo: bool,
     demo: bool,
     skip: f32,
     fire: Option<f32>,
@@ -50,6 +52,7 @@ impl Options {
                             .map_err(|_| format!("{s} is not a seed\n\n{HELP}"))?,
                     );
                 }
+                "--solo" => out.solo = true,
                 "--demo" => out.demo = true,
                 "--skip" => out.skip = number(value()?)?,
                 "--fire" => out.fire = Some(number(value()?)?),
@@ -66,7 +69,12 @@ impl Options {
 
     /// Generates the world and plays any requested lead-in.
     pub fn start(&self) -> Settlement {
-        let mut town = Settlement::new(self.seed.unwrap_or(7));
+        let seed = self.seed.unwrap_or(7);
+        let mut town = if self.solo {
+            Settlement::new(seed)
+        } else {
+            Settlement::with_rival(seed)
+        };
         if self.demo {
             paint_demo(&mut town);
         }
@@ -74,8 +82,10 @@ impl Options {
             town.tick();
         }
         if let Some(seconds) = self.fire {
-            let home = town.homes().next().map(|(_, s)| s.cells[s.cells.len() / 2]);
-            town.paint(Tool::Fire, home.unwrap_or(town.hearth), 3);
+            let home = town.homes_of(PLAYER).next();
+            let home = home.map(|(_, s)| s.cells[s.cells.len() / 2]);
+            let hearth = town.teams[PLAYER].hearth;
+            town.paint(PLAYER, Tool::Fire, home.unwrap_or(hearth), 3);
             for _ in 0..(seconds / STEP) as u32 {
                 town.tick();
             }
@@ -86,10 +96,10 @@ impl Options {
 
 /// A crossroads with homes that merge, stand apart, and get cut by a path.
 fn paint_demo(town: &mut Settlement) {
-    let c = ivec2(SIZE.x / 2, SIZE.z / 2);
+    let c = town.teams[PLAYER].hearth;
     let mut line = |tool, size, from: IVec2, to: IVec2| {
         for p in stroke(c + from, c + to) {
-            town.paint(tool, p, size);
+            town.paint(PLAYER, tool, p, size);
         }
     };
     line(Tool::Path, 3, ivec2(-44, 11), ivec2(40, 11));

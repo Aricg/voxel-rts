@@ -11,7 +11,7 @@ use super::rng::hash;
 use super::season::Season;
 use super::villager::Activity;
 use super::voxel::{Material, Voxel};
-use super::{STEP, Settlement};
+use super::{STEP, Settlement, TeamId};
 
 /// Seconds of good weather from sowing to ripeness, give or take a little for each plant.
 const RIPENS_AFTER: f32 = 100.0;
@@ -82,15 +82,11 @@ impl Crop {
     }
 }
 
-/// Every bed in the settlement, in map order.
+/// Every bed on the map, in map order.
 #[derive(Default)]
 pub struct Fields {
     crops: BTreeMap<(i32, i32), Crop>,
     since_look: f32,
-    /// Food brought in since the start of the year.
-    pub harvested: u32,
-    /// Part of a unit of food that has been eaten already.
-    eaten: f32,
 }
 
 impl Fields {
@@ -144,7 +140,9 @@ impl Settlement {
         self.fields.since_look = 0.0;
         let today = self.calendar();
         if today.season == Season::Spring {
-            self.fields.harvested = 0;
+            for team in &mut self.teams {
+                team.harvested = 0;
+            }
         }
         let thaw = today.season == Season::Spring && !today.is_sowing_time();
         for crop in self.fields.crops.values_mut() {
@@ -189,14 +187,15 @@ impl Settlement {
 
     /// Claims a handful of neighbouring beds.
     pub(super) fn take_field_work(&mut self, i: usize) -> bool {
+        let team = self.villagers[i].team;
         let today = self.calendar();
         // Sowing leaves most people free to build, but at harvest nearly everyone helps.
         let hands = match (today.is_sowing_time(), today.is_harvest_time()) {
-            (true, _) => self.villagers.len().div_ceil(3),
-            (_, true) => (self.villagers.len() * 2).div_ceil(3),
+            (true, _) => self.population(team).div_ceil(3),
+            (_, true) => (self.population(team) * 2).div_ceil(3),
             _ => return false,
         };
-        let busy = self.villagers.iter().filter(|v| v.is_farming()).count();
+        let busy = self.people(team).filter(|v| v.is_farming()).count();
         if busy >= hands {
             return false;
         }
@@ -204,7 +203,7 @@ impl Settlement {
         let ready: Vec<IVec2> = self
             .fields
             .crops()
-            .filter(|c| self.needs_work(c))
+            .filter(|c| self.plan.owner(c.bed.cell) == Some(team) && self.needs_work(c))
             .map(|c| c.bed.cell)
             .collect();
         let Some(&first) = ready.iter().min_by_key(|c| (**c - me).length_squared()) else {
@@ -235,7 +234,7 @@ impl Settlement {
                 return;
             }
             v.carry_home(Material::Food, food);
-            let yard = self.nearest_yard(self.villagers[i].cell());
+            let yard = self.nearest_yard(i);
             self.send(i, yard, 2);
             return;
         };
@@ -271,21 +270,25 @@ impl Settlement {
         self.world.set(at, voxel);
     }
 
-    /// People who depend on the stores.
-    pub fn mouths(&self) -> usize {
-        self.villagers.len().saturating_sub(FORAGERS)
+    /// People in one town who depend on its stores.
+    pub fn mouths(&self, team: TeamId) -> usize {
+        self.population(team).saturating_sub(FORAGERS)
     }
 
     /// Hungry towns attract nobody, and their people drag their feet.
-    pub fn is_hungry(&self) -> bool {
-        self.mouths() > 0 && self.stock.food == 0
+    pub fn is_hungry(&self, team: TeamId) -> bool {
+        self.mouths(team) > 0 && self.teams[team].stock.food == 0
     }
 
     pub(super) fn eat(&mut self) {
-        self.fields.eaten += self.mouths() as f32 * STEP / SECONDS_PER_MEAL;
-        if self.fields.eaten >= 1.0 {
-            self.fields.eaten -= 1.0;
-            self.stock.food = self.stock.food.saturating_sub(1);
+        for team in 0..self.teams.len() {
+            let meals = self.mouths(team) as f32 * STEP / SECONDS_PER_MEAL;
+            let team = &mut self.teams[team];
+            team.eaten += meals;
+            if team.eaten >= 1.0 {
+                team.eaten -= 1.0;
+                team.stock.food = team.stock.food.saturating_sub(1);
+            }
         }
     }
 }

@@ -7,10 +7,11 @@
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
 use bevy::platform::collections::HashMap;
 
+use super::TeamId;
 use super::farm::{Bed, CropKind};
 use super::plan::{Cell, Memory, Plan};
 use super::rng::hash;
-use super::voxel::{ROOFS, Voxel};
+use super::voxel::{LIVERIES, Voxel};
 use super::world::{CELLS, World, cell_index, in_map};
 
 pub const SIDES: [IVec2; 4] = [
@@ -72,6 +73,7 @@ pub struct Part {
 /// One connected building, yard, path network or garden.
 #[derive(Clone, Debug)]
 pub struct Site {
+    pub team: TeamId,
     pub kind: SiteKind,
     pub cells: Vec<IVec2>,
     pub floor: i32,
@@ -95,7 +97,10 @@ pub struct Blueprint {
 
 impl Blueprint {
     /// Applies the rules to the whole plan. Updates the plan's memory of floors and storeys.
-    pub fn draw(world: &World, plan: &mut Plan, hearth: Option<IVec2>) -> Self {
+    ///
+    /// Teams share one blueprint, so no two of them ever want different things in the same spot.
+    /// The border between them keeps their cells from joining up. `hearths` has one per team.
+    pub fn draw(world: &World, plan: &mut Plan, hearths: &[IVec2]) -> Self {
         let mut draft = Self::default();
         let homes: Vec<IVec2> = plan.cells_of(Cell::Home).collect();
         let (bodies, gardens) = open_up(&homes);
@@ -104,17 +109,17 @@ impl Blueprint {
             draft.home(world, plan, cells);
         }
         for cells in connected(&plan.cells_of(Cell::Yard).collect::<Vec<_>>()) {
-            draft.yard(world, plan, cells, hearth);
+            draft.yard(world, plan, cells, hearths);
         }
         for cells in connected(&plan.cells_of(Cell::Farm).collect::<Vec<_>>()) {
             draft.farm(world, plan, cells);
         }
         for cells in connected(&plan.cells_of(Cell::Path).collect::<Vec<_>>()) {
-            draft.path(world, cells);
+            draft.path(world, plan, cells);
         }
-        draft.walls(world, plan, hearth);
+        draft.walls(world, plan, hearths);
         for cells in connected(&gardens) {
-            draft.garden(world, cells);
+            draft.garden(world, plan, cells);
         }
         for site in 0..draft.sites.len() {
             draft.surroundings(world, plan, site);
@@ -140,11 +145,13 @@ impl Blueprint {
 
     fn home(&mut self, world: &World, plan: &mut Plan, cells: Vec<IVec2>) {
         let site = self.sites.len();
+        let team = team_of(plan, &cells);
+        let livery = &LIVERIES[team];
         let memory = remember(world, plan, &cells);
         let floor = memory.floor as i32;
         let depth = Depth::new(&cells);
         let wall_top = floor + 1 + 4 * memory.level as i32;
-        let roof = ROOFS[memory.style as usize % ROOFS.len()];
+        let roof = livery.roofs[memory.style as usize % livery.roofs.len()];
 
         let doors = find_doors(plan, &cells, &depth);
         for door in &doors {
@@ -186,7 +193,7 @@ impl Blueprint {
             // A hipped roof: the further from the outside, the higher.
             let y = wall_top + roof_rise(d);
             let highest = AROUND.iter().all(|s| depth.at(c + *s) <= d);
-            let v = if highest && d > 2 { Voxel::Ridge } else { roof };
+            let v = if highest && d > 2 { livery.ridge } else { roof };
             self.put(at(c, y), v, site, Phase::Roof);
         }
 
@@ -237,6 +244,7 @@ impl Blueprint {
         }
 
         self.sites.push(Site {
+            team,
             kind: SiteKind::Home,
             cells,
             floor,
@@ -245,8 +253,10 @@ impl Blueprint {
         });
     }
 
-    fn yard(&mut self, world: &World, plan: &mut Plan, cells: Vec<IVec2>, hearth: Option<IVec2>) {
+    fn yard(&mut self, world: &World, plan: &mut Plan, cells: Vec<IVec2>, hearths: &[IVec2]) {
         let site = self.sites.len();
+        let team = team_of(plan, &cells);
+        let hearth = hearths.get(team).copied();
         let memory = remember(world, plan, &cells);
         let floor = memory.floor as i32;
         let depth = Depth::new(&cells);
@@ -273,6 +283,17 @@ impl Blueprint {
             for s in SIDES {
                 self.put(at(h + s, floor + 1), Voxel::Hearth, site, Phase::Details);
             }
+            // The team's flag, on a pole tall enough to see from across the map.
+            let pole = h + ivec2(-3, 3);
+            if cells.contains(&pole) {
+                for y in 1..=10 {
+                    self.put(at(pole, floor + y), Voxel::Timber, site, Phase::Walls);
+                }
+                for (x, y) in (1..=4).flat_map(|x| (8..=10).map(move |y| (x, y))) {
+                    let p = at(pole + ivec2(x, 0), floor + y);
+                    self.put(p, LIVERIES[team].cloth, site, Phase::Details);
+                }
+            }
         }
         // A well by the hearth, for when something catches fire.
         if let Some(h) = hearth {
@@ -297,6 +318,7 @@ impl Blueprint {
             }
         }
         self.sites.push(Site {
+            team,
             kind: SiteKind::Yard,
             cells,
             floor,
@@ -394,6 +416,7 @@ impl Blueprint {
             }
         }
         self.sites.push(Site {
+            team: team_of(plan, &cells),
             kind: SiteKind::Farm,
             floor: world.ground(cells[0]),
             cells,
@@ -402,7 +425,7 @@ impl Blueprint {
         });
     }
 
-    fn path(&mut self, world: &World, cells: Vec<IVec2>) {
+    fn path(&mut self, world: &World, plan: &Plan, cells: Vec<IVec2>) {
         let site = self.sites.len();
         for &c in &cells {
             let v = if world.is_water(c) {
@@ -415,6 +438,7 @@ impl Blueprint {
             self.put(at(c, world.surface(c)), v, site, Phase::Ground);
         }
         self.sites.push(Site {
+            team: team_of(plan, &cells),
             kind: SiteKind::Path,
             floor: world.surface(cells[0]),
             cells,
@@ -424,7 +448,7 @@ impl Blueprint {
     }
 
     /// Slivers of home zone too thin to stand up a room become hedges and flower beds.
-    fn garden(&mut self, world: &World, cells: Vec<IVec2>) {
+    fn garden(&mut self, world: &World, plan: &Plan, cells: Vec<IVec2>) {
         let site = self.sites.len();
         for &c in &cells {
             let v = if hash(c.x, c.y, 5) < 0.45 {
@@ -435,6 +459,7 @@ impl Blueprint {
             self.put(at(c, world.ground(c) + 1), v, site, Phase::Details);
         }
         self.sites.push(Site {
+            team: team_of(plan, &cells),
             kind: SiteKind::Garden,
             floor: world.ground(cells[0]),
             cells,
@@ -481,8 +506,13 @@ pub(super) fn at(c: IVec2, y: i32) -> IVec3 {
     ivec3(c.x, y, c.y)
 }
 
+/// The team a group of touching cells belongs to. They always share one.
+fn team_of(plan: &Plan, cells: &[IVec2]) -> TeamId {
+    plan.owner(cells[0]).unwrap_or_default()
+}
+
 /// Whether any of these kinds of cell is within a door's reach.
-fn is_near(plan: &Plan, c: IVec2, kinds: &[Cell]) -> bool {
+pub(super) fn is_near(plan: &Plan, c: IVec2, kinds: &[Cell]) -> bool {
     let r = -DOOR_REACH..=DOOR_REACH;
     r.clone().any(|x| {
         r.clone()
@@ -630,7 +660,7 @@ fn remember(world: &World, plan: &mut Plan, cells: &[IVec2]) -> Memory {
         Memory {
             floor: heights[heights.len() / 2].max(super::world::WATER + 1) as u8,
             level: 1,
-            style: (hash(cells[0].x, cells[0].y, 23) * ROOFS.len() as f32) as u8,
+            style: (hash(cells[0].x, cells[0].y, 23) * LIVERIES[0].roofs.len() as f32) as u8,
         }
     });
     memory.level = level.min(MAX_LEVEL);

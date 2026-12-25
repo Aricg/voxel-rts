@@ -66,22 +66,23 @@ pub struct World {
 }
 
 impl World {
-    pub fn generate(seed: u64) -> Self {
+    /// Makes gentle ground around each hearth, a lake, and hills further out.
+    pub fn generate(seed: u64, hearths: &[IVec2], lake: IVec2) -> Self {
         let salt = seed as u32;
-        let centre = ivec2(SIZE.x / 2, SIZE.z / 2);
+        // With several towns, the hills begin closer in.
+        let meadow = if hearths.len() > 1 { 46.0 } else { 62.0 };
         let mut ground = vec![0u8; CELLS];
         for z in 0..SIZE.z {
             for x in 0..SIZE.x {
                 let (fx, fz) = (x as f32, z as f32);
-                let from_centre = (ivec2(x, z) - centre).as_vec2().length();
+                let from_town = to_nearest(hearths, ivec2(x, z));
                 let rolling = fbm(fx / 56.0, fz / 56.0, salt, 4);
-                // The middle is gentle, and hills rise towards the edge of the map.
-                let hills = ((from_centre - 62.0) / 70.0).clamp(0.0, 1.0);
+                // Land near a town is gentle, and hills rise towards the edge of the map.
+                let hills = ((from_town - meadow) / 70.0).clamp(0.0, 1.0);
                 let mut h = 12.5 + (rolling - 0.5) * (5.0 + 20.0 * hills) + 8.0 * hills * hills;
-                // A lake to one side of the starting meadow.
-                let lake = (ivec2(x, z) - ivec2(184, 158)).as_vec2().length()
+                let shore = (ivec2(x, z) - lake).as_vec2().length()
                     + (fbm(fx / 20.0, fz / 20.0, salt + 50, 2) - 0.5) * 22.0;
-                h -= (1.0 - (lake - 16.0) / 18.0).clamp(0.0, 1.0) * 11.0;
+                h -= (1.0 - (shore - 16.0) / 18.0).clamp(0.0, 1.0) * 11.0;
                 ground[cell_index(ivec2(x, z))] = h.round().clamp(3.0, 40.0) as u8;
             }
         }
@@ -102,7 +103,7 @@ impl World {
                 }
             }
         }
-        world.scatter_deposits(seed, centre);
+        world.scatter_deposits(seed, hearths);
         for z in 0..SIZE.z {
             for x in 0..SIZE.x {
                 world.refresh_walk(ivec2(x, z));
@@ -241,14 +242,13 @@ impl World {
         };
     }
 
-    fn scatter_deposits(&mut self, seed: u64, centre: IVec2) {
+    fn scatter_deposits(&mut self, seed: u64, hearths: &[IVec2]) {
         let mut rng = Rng::new(seed ^ 0xF0E5);
         const SPACING: i32 = 8;
         for gz in 1..SIZE.z / SPACING - 1 {
             for gx in 1..SIZE.x / SPACING - 1 {
                 let c = ivec2(gx, gz) * SPACING + ivec2(rng.range(0, 5), rng.range(0, 5));
-                let from_centre = (c - centre).as_vec2().length();
-                if from_centre < 24.0 || self.ground(c) <= WATER + 1 {
+                if to_nearest(hearths, c) < 24.0 || self.ground(c) <= WATER + 1 {
                     continue;
                 }
                 let forest = fbm(c.x as f32 / 34.0, c.y as f32 / 34.0, seed as u32 + 90, 2);
@@ -399,6 +399,11 @@ impl World {
         d.loads = d.full;
         true
     }
+}
+
+fn to_nearest(hearths: &[IVec2], c: IVec2) -> f32 {
+    let far = hearths.iter().map(|h| (c - *h).as_vec2().length());
+    far.fold(f32::MAX, f32::min)
 }
 
 fn push_disc(out: &mut Vec<(IVec3, Voxel)>, mid: IVec3, r: f32, v: Voxel) {

@@ -15,7 +15,7 @@ use super::season::Season;
 use super::villager::Activity;
 use super::voxel::{Material, Voxel};
 use super::world::{SIZE, World, in_map};
-use super::{STEP, Settlement, all_cells};
+use super::{PLAYER, STEP, Settlement, TeamId, all_cells};
 
 /// Fire moves in beats, which spares the renderer.
 const BEAT: f32 = 0.25;
@@ -55,8 +55,18 @@ fn place(k: Key) -> IVec3 {
 #[derive(Clone, Copy, Debug)]
 struct Flame {
     left: f32,
-    /// Whether it is close enough to the town to be worth fighting.
-    near_town: bool,
+    /// The town it is close enough to for people to come and fight it.
+    near: Option<TeamId>,
+}
+
+/// What one town has noticed.
+#[derive(Clone, Copy, Debug, Default)]
+struct Watch {
+    /// Flames that endanger it.
+    threats: usize,
+    /// How long something has been burning near it.
+    smoulder: f32,
+    alarm: bool,
 }
 
 pub struct Fires {
@@ -73,10 +83,8 @@ pub struct Fires {
     felled: Vec<usize>,
     /// Whether something in the way of a plan burnt down.
     cleared: bool,
-    threats: usize,
-    /// How long something has been burning near the town.
-    smoulder: f32,
-    alarm: bool,
+    /// One for each team.
+    watch: Vec<Watch>,
     since_beat: f32,
     since_collapse: f32,
     /// Land beside open water, where buckets can be filled.
@@ -92,7 +100,7 @@ pub struct Fires {
 }
 
 impl Fires {
-    pub(super) fn new(world: &World, seed: u64) -> Self {
+    pub(super) fn new(world: &World, seed: u64, teams: usize) -> Self {
         let beside_water = |c: &IVec2| {
             !world.is_water(*c)
                 && SIDES
@@ -107,9 +115,7 @@ impl Fires {
             scorched: HashSet::default(),
             felled: Vec::new(),
             cleared: false,
-            threats: 0,
-            smoulder: 0.0,
-            alarm: false,
+            watch: vec![Watch::default(); teams],
             since_beat: 0.0,
             since_collapse: 0.0,
             shore: all_cells().filter(beside_water).collect(),
@@ -133,16 +139,16 @@ impl Fires {
         self.flames.is_empty()
     }
 
-    /// Whether the town has seen that it is in danger.
-    pub fn is_alarm(&self) -> bool {
-        self.alarm
+    /// Whether a town has seen that it is in danger.
+    pub fn is_alarm(&self, team: TeamId) -> bool {
+        self.watch[team].alarm
     }
 }
 
 impl Settlement {
     /// The way the wind blows. It turns slowly.
     pub fn wind(&self) -> Vec2 {
-        Vec2::from_angle(self.elapsed / 70.0 + self.hearth.x as f32)
+        Vec2::from_angle(self.elapsed / 70.0 + (SIZE.x / 2) as f32)
     }
 
     /// How easily things catch at this time of year.
@@ -166,8 +172,8 @@ impl Settlement {
     }
 
     /// Lights whatever is on top of each cell under the brush. Bare grass flares up briefly.
-    pub(super) fn set_alight(&mut self, centre: IVec2, size: i32) {
-        for c in stamp(centre, size) {
+    pub(super) fn set_alight(&mut self, cells: &[IVec2]) {
+        for &c in cells {
             if let Some(p) = self.top_of(c, SIZE.y - 1, 0)
                 && (self.tinder_at(p) > 0.0 || self.world.get(p) == Voxel::Grass)
             {
@@ -190,8 +196,11 @@ impl Settlement {
             return;
         }
         let r = TOO_CLOSE / 2;
-        let near_town =
-            (-r..=r).any(|x| (-r..=r).any(|z| self.plan.get(c + ivec2(x, z) * 2) != Cell::Empty));
+        let around = (-r..=r).flat_map(|x| (-r..=r).map(move |z| ivec2(x, z) * 2));
+        let near = around
+            .filter(|o| self.plan.get(c + *o) != Cell::Empty)
+            .min_by_key(|o| o.length_squared())
+            .and_then(|o| self.plan.owner(c + o));
         // Thin stuff flares up, and beams smoulder for a while.
         let lasts = match self.world.get(p) {
             Voxel::Grass => 3.0,
@@ -200,7 +209,7 @@ impl Settlement {
             _ => 8.0,
         };
         let left = lasts * (0.7 + 0.6 * self.fires.rng.unit());
-        self.fires.flames.insert(key(p), Flame { left, near_town });
+        self.fires.flames.insert(key(p), Flame { left, near });
     }
 
     pub(super) fn tick_fires(&mut self) {
@@ -217,6 +226,8 @@ impl Settlement {
             self.burn();
         }
         if self.fires.is_empty() {
+            // The last flame may have been put out since the last beat.
+            self.fires.hot.clear();
             // Branches that were put out in time have nothing left to hang from.
             for id in std::mem::take(&mut self.fires.felled) {
                 for (p, v) in self.world.deposits[id].voxels.clone() {
@@ -304,8 +315,16 @@ impl Settlement {
         let c = cell_of(p);
         match v {
             Voxel::Grass => return,
-            Voxel::StackWood => self.stock.wood = self.stock.wood.saturating_sub(1),
-            Voxel::StackFood => self.stock.food = self.stock.food.saturating_sub(1),
+            Voxel::StackWood | Voxel::StackFood => {
+                if let Some(team) = self.plan.last_owner(c) {
+                    let stock = &mut self.teams[team].stock;
+                    let pile = match v {
+                        Voxel::StackWood => &mut stock.wood,
+                        _ => &mut stock.food,
+                    };
+                    *pile = pile.saturating_sub(1);
+                }
+            }
             Voxel::Trunk => {
                 let low = p.y <= self.world.ground(c) + 2;
                 self.world
@@ -412,7 +431,10 @@ impl Settlement {
             let near = |d: &&super::world::Deposit| {
                 d.loads > 0
                     && d.material == Material::Wood
-                    && (d.cell - self.hearth).abs().max_element() < 80
+                    && self
+                        .teams
+                        .iter()
+                        .any(|t| (d.cell - t.hearth).abs().max_element() < 80)
             };
             let trees: Vec<IVec2> = self
                 .world
@@ -422,7 +444,7 @@ impl Settlement {
                 .map(|d| d.cell)
                 .collect();
             if let Some(&c) = self.fires.rng.pick(&trees) {
-                self.set_alight(c, 3);
+                self.set_alight(&stamp(c, 3));
                 self.fires.news = Some(("Lightning struck a tree", self.elapsed));
             }
             return;
@@ -445,13 +467,14 @@ impl Settlement {
                 .is_some_and(|p| self.world.get(p) == Voxel::Chimney)
         });
         if let Some(c) = chimney {
-            self.set_alight(c, 3);
+            self.set_alight(&stamp(c, 3));
             self.fires.news = Some(("A chimney set a roof on fire", self.elapsed));
         }
     }
 
     /// What to tell the player about a fire, if there is one.
     pub fn fire_report(&self) -> Option<String> {
+        let rivals = (0..self.teams.len()).any(|t| t != PLAYER && self.fires.is_alarm(t));
         if self.fires.is_empty() {
             return None;
         }
@@ -459,33 +482,46 @@ impl Settlement {
             Some((news, at)) if self.elapsed - at < 40.0 => format!("{news}. "),
             _ => String::new(),
         };
-        let crew = self.villagers.iter().filter(|v| v.is_firefighter()).count();
-        Some(if self.fires.is_alarm() {
+        let crew = self.crew(PLAYER);
+        Some(if self.fires.is_alarm(PLAYER) {
             format!("Fire! {cause}{crew} people fighting it")
+        } else if rivals {
+            format!("{cause}The rival town is fighting a fire")
         } else {
             format!("{cause}The woods are burning")
         })
     }
 
-    /// Counts the flames that endanger the town, and notices when there are too many to miss.
+    /// People of one town who are carrying buckets.
+    fn crew(&self, team: TeamId) -> usize {
+        self.people(team).filter(|v| v.is_firefighter()).count()
+    }
+
+    /// Counts the flames that endanger each town, which notices when there are too many to miss.
     fn look_out(&mut self) {
-        let fires = &mut self.fires;
-        fires.threats = fires.flames.values().filter(|f| f.near_town).count();
-        if fires.threats == 0 {
-            fires.smoulder = 0.0;
-            fires.alarm = false;
-            return;
-        }
-        fires.smoulder += BEAT;
-        if !fires.alarm && (fires.smoulder >= NOTICED_AFTER || fires.threats >= NOTICED_AT) {
-            fires.alarm = true;
-            self.raise_alarm();
+        for team in 0..self.teams.len() {
+            let flames = self.fires.flames.values();
+            let threats = flames.filter(|f| f.near == Some(team)).count();
+            let watch = &mut self.fires.watch[team];
+            if threats == 0 {
+                *watch = Watch::default();
+                continue;
+            }
+            watch.threats = threats;
+            watch.smoulder += BEAT;
+            if !watch.alarm && (watch.smoulder >= NOTICED_AFTER || threats >= NOTICED_AT) {
+                watch.alarm = true;
+                self.raise_alarm(team);
+            }
         }
     }
 
     /// Calls people off anything that can wait.
-    fn raise_alarm(&mut self) {
+    fn raise_alarm(&mut self, team: TeamId) {
         for i in 0..self.villagers.len() {
+            if self.villagers[i].team != team {
+                continue;
+            }
             match self.villagers[i].activity {
                 Activity::Gather { deposit } => {
                     let d = &mut self.world.deposits[deposit];
@@ -501,14 +537,16 @@ impl Settlement {
     /// The flame that most needs another pair of hands.
     fn pick_flame(&self, i: usize) -> Option<IVec2> {
         let me = self.villagers[i].cell();
+        let team = self.villagers[i].team;
         let others: Vec<IVec2> = self
             .villagers
             .iter()
             .enumerate()
-            .filter(|(j, v)| *j != i && v.is_firefighter())
+            .filter(|(j, v)| *j != i && v.team == team && v.is_firefighter())
             .map(|(_, v)| v.target)
             .collect();
-        let flames = self.fires.flames.iter().filter(|(_, f)| f.near_town);
+        let flames = self.fires.flames.iter();
+        let flames = flames.filter(|(_, f)| f.near == Some(team));
         let mut cells: Vec<IVec2> = flames.map(|(k, _)| cell_of(place(*k))).collect();
         cells.sort_by_key(|c| (c.y, c.x));
         cells.dedup();
@@ -523,12 +561,13 @@ impl Settlement {
 
     /// Joins the bucket brigade if the town needs it.
     pub(super) fn take_fire_work(&mut self, i: usize) -> bool {
-        if !self.fires.is_alarm() {
+        let team = self.villagers[i].team;
+        if !self.fires.is_alarm(team) {
             return false;
         }
-        let crew = self.villagers.iter().filter(|v| v.is_firefighter()).count();
-        let wanted = (4 + self.fires.threats / 3).min((self.villagers.len() * 3).div_ceil(4));
-        if crew >= wanted {
+        let threats = self.fires.watch[team].threats;
+        let wanted = (4 + threats / 3).min((self.population(team) * 3).div_ceil(4));
+        if self.crew(team) >= wanted {
             return false;
         }
         let Some(target) = self.pick_flame(i) else {
@@ -540,7 +579,11 @@ impl Settlement {
 
     fn fetch_water(&mut self, i: usize, target: IVec2) {
         let me = self.villagers[i].cell();
+        let team = self.villagers[i].team;
         let wells = self.blueprint.wells.iter().copied().filter(|c| {
+            if self.plan.owner(*c) != Some(team) {
+                return false;
+            }
             let floor = self.plan.memory[super::world::cell_index(*c)].floor as i32;
             self.world.get(ivec3(c.x, floor + 1, c.y)) == Voxel::Water
         });
@@ -550,7 +593,7 @@ impl Settlement {
         let source = wells
             .chain(self.fires.shore.iter().copied())
             .min_by_key(there_and_back)
-            .unwrap_or(self.hearth);
+            .unwrap_or(self.teams[team].hearth);
         let v = &mut self.villagers[i];
         v.target = target;
         v.water = source;

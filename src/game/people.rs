@@ -4,16 +4,13 @@ use bevy::prelude::*;
 
 use super::mesher::{MeshParts, cube, linear};
 use super::{Clock, Town};
+use crate::sim::TeamId;
 use crate::sim::voxel::Material;
 
-const TUNICS: [[u8; 3]; 7] = [
-    [196, 64, 58],
-    [58, 104, 176],
-    [226, 168, 56],
-    [84, 138, 84],
-    [142, 84, 156],
-    [222, 214, 196],
-    [60, 142, 146],
+/// Shades of blue for the player's people and red for the rival's.
+const TUNICS: [[[u8; 3]; 3]; 2] = [
+    [[48, 104, 214], [36, 74, 160], [92, 146, 232]],
+    [[212, 44, 40], [156, 30, 34], [232, 92, 72]],
 ];
 const SKIN: [[u8; 3]; 4] = [
     [240, 200, 164],
@@ -68,7 +65,7 @@ fn setup(
 }
 
 /// Two voxels tall: legs and tunic in the lower one, the head in the upper one.
-fn figure(look: u32) -> Mesh {
+fn figure(team: TeamId, look: u32) -> Mesh {
     let of = |table: &[[u8; 3]], n: u32| {
         [linear(table[n as usize % table.len()])
             .extend(1.0)
@@ -81,7 +78,11 @@ fn figure(look: u32) -> Mesh {
     };
     part([-0.30, 0.0, -0.18], [0.24, 0.40, 0.36], legs);
     part([0.06, 0.0, -0.18], [0.24, 0.40, 0.36], legs);
-    part([-0.38, 0.40, -0.26], [0.76, 0.78, 0.52], of(&TUNICS, look));
+    part(
+        [-0.38, 0.40, -0.26],
+        [0.76, 0.78, 0.52],
+        of(&TUNICS[team], look),
+    );
     part(
         [-0.32, 1.18, -0.32],
         [0.64, 0.58, 0.64],
@@ -111,7 +112,7 @@ fn welcome(
     {
         commands.spawn((
             Person(i),
-            Mesh3d(meshes.add(figure(villager.look))),
+            Mesh3d(meshes.add(figure(villager.team, villager.look))),
             MeshMaterial3d(loads.skin.clone()),
             Transform::default(),
             children![(

@@ -1,4 +1,5 @@
-//! The settlement: what villagers know, what they do next, and how the town grows.
+//! The settlement: one map with one or two teams on it, what their villagers know and do next, and
+//! how the towns grow.
 //!
 //! [`Settlement::tick`] advances the game by a fixed step and has no knowledge of the screen, so
 //! tests can run hours of play in seconds.
@@ -8,6 +9,7 @@ pub mod farm;
 pub mod fire;
 mod growth;
 pub mod plan;
+mod rival;
 mod rng;
 mod route;
 pub mod season;
@@ -25,6 +27,7 @@ use blueprint::{Blueprint, Phase, SiteKind, cell_of};
 use farm::Fields;
 use fire::Fires;
 use plan::{Cell, Plan, Tool};
+use rival::Brain;
 use rng::Rng;
 pub use rng::{fbm, hash};
 use route::Router;
@@ -39,8 +42,16 @@ pub const STEP: f32 = 1.0 / 30.0;
 /// Voxels a builder can place from one load of material.
 pub const VOXELS_PER_LOAD: usize = 20;
 const START_VILLAGERS: usize = 6;
+/// The most people one town can have.
 pub const MAX_VILLAGERS: usize = 80;
 const TREE_REGROWS_AFTER: f32 = 150.0;
+
+/// Index into [`Settlement::teams`].
+pub type TeamId = usize;
+/// The team at this keyboard.
+pub const PLAYER: TeamId = 0;
+/// The team the computer leads.
+pub const RIVAL: TeamId = 1;
 
 pub fn all_cells() -> impl Iterator<Item = IVec2> {
     (0..CELLS as i32).map(|i| ivec2(i % SIZE.x, i / SIZE.x))
@@ -60,6 +71,7 @@ struct Work {
     /// Trees and boulders standing in the way. Building waits until they are gone.
     blocked_by: Vec<usize>,
     middle: IVec2,
+    team: TeamId,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -87,68 +99,108 @@ impl Stock {
     }
 }
 
+/// One town: where it began, what it owns, and how it is getting on.
+pub struct Team {
+    pub hearth: IVec2,
+    pub stock: Stock,
+    /// Whether the town may add to its plan by itself.
+    pub growing: bool,
+    /// Food brought in since the start of the year.
+    pub harvested: u32,
+    /// Part of a unit of food that has been eaten already.
+    eaten: f32,
+    /// Voxels currently showing stock in the yards.
+    piles: Vec<(IVec3, Voxel)>,
+    shown_stock: Option<Stock>,
+    until_growth: f32,
+    until_newcomer: f32,
+    /// What paints for a team that no person leads.
+    brain: Option<Brain>,
+}
+
+impl Team {
+    fn new(hearth: IVec2) -> Self {
+        Self {
+            hearth,
+            stock: Stock {
+                wood: 40,
+                stone: 24,
+                food: 40,
+            },
+            growing: true,
+            harvested: 0,
+            eaten: 0.0,
+            piles: Vec::new(),
+            shown_stock: None,
+            until_growth: 10.0,
+            until_newcomer: 10.0,
+            brain: None,
+        }
+    }
+}
+
 pub struct Settlement {
     pub world: World,
     pub plan: Plan,
     pub blueprint: Blueprint,
+    /// The player's town, then the rival's if there is one.
+    pub teams: Vec<Team>,
+    /// Everyone on the map, whichever team they belong to.
     pub villagers: Vec<Villager>,
-    pub stock: Stock,
     pub fields: Fields,
     pub fires: Fires,
-    /// Whether the settlement may add to the plan by itself.
-    pub growing: bool,
-    pub hearth: IVec2,
     /// Goes up whenever the plan or the outstanding work is worked out again.
     pub revision: u64,
     pub elapsed: f32,
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
-    /// Voxels currently showing stock in the yards.
-    piles: Vec<(IVec3, Voxel)>,
-    shown_stock: Option<Stock>,
     replan: bool,
     since_replan: f32,
-    until_growth: f32,
-    until_newcomer: f32,
     router: Router,
     rng: Rng,
 }
 
 impl Settlement {
+    /// One town in the middle of the map, with nobody to compete with.
     pub fn new(seed: u64) -> Self {
-        let world = World::generate(seed);
-        let hearth = ivec2(SIZE.x / 2, SIZE.z / 2);
-        let fires = Fires::new(&world, seed);
+        Self::found(seed, &[ivec2(SIZE.x / 2, SIZE.z / 2)], ivec2(184, 158))
+    }
+
+    /// Two towns on either side of a lake, the second one led by the computer.
+    pub fn with_rival(seed: u64) -> Self {
+        let middle = ivec2(SIZE.x / 2, SIZE.z / 2);
+        let out = ivec2(SIZE.x / 4, 0);
+        let mut s = Self::found(seed, &[middle - out, middle + out], middle);
+        s.teams[RIVAL].brain = Some(Brain::default());
+        s
+    }
+
+    fn found(seed: u64, hearths: &[IVec2], lake: IVec2) -> Self {
+        let world = World::generate(seed, hearths, lake);
+        let fires = Fires::new(&world, seed, hearths.len());
         let mut s = Self {
             world,
             plan: Plan::default(),
             blueprint: Blueprint::default(),
+            teams: hearths.iter().map(|h| Team::new(*h)).collect(),
             villagers: Vec::new(),
-            stock: Stock {
-                wood: 40,
-                stone: 24,
-                food: 40,
-            },
             fields: Fields::default(),
             fires,
-            growing: true,
-            hearth,
             revision: 0,
             elapsed: 0.0,
             work: Vec::new(),
             touched: HashSet::default(),
-            piles: Vec::new(),
-            shown_stock: None,
             replan: false,
             since_replan: 0.0,
-            until_growth: 10.0,
-            until_newcomer: 10.0,
             router: Router::default(),
             rng: Rng::new(seed ^ 0x51AB),
         };
-        // The first yard is already standing when the game begins.
-        s.plan.paint(&s.world, Tool::Yard, &plan::stamp(hearth, 15));
+        // Each team's first yard is already standing when the game begins.
+        for (team, hearth) in hearths.iter().enumerate() {
+            let yard = plan::stamp(*hearth, 15);
+            s.plan.paint(&s.world, team, Tool::Yard, &yard);
+        }
         s.redraw();
         for work in std::mem::take(&mut s.work) {
             for e in work.edits {
@@ -157,29 +209,29 @@ impl Settlement {
         }
         s.redraw();
         s.show_stock();
-        for i in 0..START_VILLAGERS {
-            let angle = i as f32 / START_VILLAGERS as f32 * std::f32::consts::TAU;
-            let c = hearth
-                + (bevy::math::Vec2::from_angle(angle) * 3.6)
-                    .round()
-                    .as_ivec2();
-            s.villagers.push(Villager::new(&s.world, c, i as u32));
+        for (team, hearth) in hearths.iter().enumerate() {
+            for i in 0..START_VILLAGERS {
+                let angle = i as f32 / START_VILLAGERS as f32 * std::f32::consts::TAU;
+                let out = (bevy::math::Vec2::from_angle(angle) * 3.6).round();
+                let c = *hearth + out.as_ivec2();
+                s.villagers.push(Villager::new(&s.world, team, c, i as u32));
+            }
         }
         s
     }
 
-    /// Paints with the brush. The rules catch up on the next step.
-    pub fn paint(&mut self, tool: Tool, centre: IVec2, size: i32) {
+    /// Paints with a team's brush, and says whether the plan changed. The rules catch up on the
+    /// next step. This is the only way anyone leads a town, whether a person or the computer.
+    pub fn paint(&mut self, team: TeamId, tool: Tool, centre: IVec2, size: i32) -> bool {
+        let mut cells = plan::stamp(centre, size);
         if tool == Tool::Fire {
-            self.set_alight(centre, size);
-            return;
+            cells.retain(|c| self.plan.is_open_to(team, *c));
+            self.set_alight(&cells);
+            return false;
         }
-        if self
-            .plan
-            .paint(&self.world, tool, &plan::stamp(centre, size))
-        {
-            self.replan = true;
-        }
+        let changed = self.plan.paint(&self.world, team, tool, &cells);
+        self.replan |= changed;
+        changed
     }
 
     pub fn tick(&mut self) {
@@ -198,6 +250,7 @@ impl Settlement {
         self.eat();
         self.regrow_trees();
         self.tick_growth();
+        self.tick_rivals();
     }
 
     /// Voxels still to be placed or removed.
@@ -206,10 +259,32 @@ impl Settlement {
         held + self.work.iter().map(|w| w.edits.len()).sum::<usize>()
     }
 
-    /// Ground cells with work that no villager has taken on yet.
-    pub fn unfinished_cells(&self) -> HashSet<IVec2> {
-        let edits = self.work.iter().flat_map(|w| &w.edits);
+    /// Ground cells with work that none of a team's villagers has taken on yet.
+    pub fn unfinished_cells(&self, team: TeamId) -> HashSet<IVec2> {
+        let work = self.work.iter().filter(|w| w.team == team);
+        let edits = work.flat_map(|w| &w.edits);
         edits.map(|e| cell_of(e.at)).collect()
+    }
+
+    /// Voxels one team still has to place or remove.
+    pub fn work_left_for(&self, team: TeamId) -> usize {
+        let held: usize = self.people(team).map(|v| v.edits.len()).sum();
+        let work = self.work.iter().filter(|w| w.team == team);
+        held + work.map(|w| w.edits.len()).sum::<usize>()
+    }
+
+    pub fn people(&self, team: TeamId) -> impl Iterator<Item = &Villager> {
+        self.villagers.iter().filter(move |v| v.team == team)
+    }
+
+    pub fn population(&self, team: TeamId) -> usize {
+        self.people(team).count()
+    }
+
+    /// Where a team can pile up its stock.
+    fn pile_cells(&self, team: TeamId) -> impl Iterator<Item = IVec2> + '_ {
+        let cells = self.blueprint.pile_cells.iter().copied();
+        cells.filter(move |c| self.plan.owner(*c) == Some(team))
     }
 
     pub fn homes(&self) -> impl Iterator<Item = (usize, &blueprint::Site)> {
@@ -220,11 +295,15 @@ impl Settlement {
             .filter(|(_, s)| s.kind == SiteKind::Home)
     }
 
-    /// People the homes have room for. A home counts once most of it is standing, so adding a
+    pub fn homes_of(&self, team: TeamId) -> impl Iterator<Item = (usize, &blueprint::Site)> {
+        self.homes().filter(move |(_, s)| s.team == team)
+    }
+
+    /// People a team's homes have room for. A home counts once most of it is standing, so adding a
     /// storey does not turn anyone out.
-    pub fn beds(&self) -> usize {
+    pub fn beds(&self, team: TeamId) -> usize {
         let homes: usize = self
-            .homes()
+            .homes_of(team)
             .filter(|(i, s)| self.work[*i].edits.len() < s.cells.len() * 2)
             .map(|(_, s)| (s.cells.len() * s.level as usize / 18).max(1))
             .sum();
@@ -236,7 +315,8 @@ impl Settlement {
         self.replan = false;
         self.since_replan = 0.0;
         self.revision += 1;
-        self.blueprint = Blueprint::draw(&self.world, &mut self.plan, Some(self.hearth));
+        let hearths: Vec<IVec2> = self.teams.iter().map(|t| t.hearth).collect();
+        self.blueprint = Blueprint::draw(&self.world, &mut self.plan, &hearths);
         self.relay_fields();
 
         // Which building ground is under a tree or boulder?
@@ -247,8 +327,15 @@ impl Settlement {
             }
         }
         let sites = self.blueprint.sites.len();
-        // One extra entry collects leftovers that belong to no site any more.
-        self.work = (0..=sites).map(|_| Work::default()).collect();
+        // One extra entry per team collects leftovers that belong to no site any more.
+        let teams = self.blueprint.sites.iter().map(|s| s.team);
+        self.work = teams
+            .chain(0..hearths.len())
+            .map(|team| Work {
+                team,
+                ..Work::default()
+            })
+            .collect();
         for (i, site) in self.blueprint.sites.iter().enumerate() {
             let sum: IVec2 = site.cells.iter().copied().sum();
             self.work[i].middle = sum / site.cells.len().max(1) as i32;
@@ -299,7 +386,15 @@ impl Settlement {
             let natural = self.world.natural(at);
             let now = self.world.get(at);
             if !parts.contains_key(&at) && now != natural && !now.is_stack() && !is_growing(now) {
-                let site = site_at.get(&cell_of(at)).copied().unwrap_or(sites);
+                let c = cell_of(at);
+                let site = site_at.get(&c).copied().unwrap_or_else(|| {
+                    let nearest = || {
+                        let far = |t: &TeamId| (hearths[*t] - c).length_squared();
+                        (0..hearths.len()).min_by_key(far)
+                    };
+                    let team = self.plan.last_owner(c).or_else(nearest);
+                    sites + team.unwrap_or_default()
+                });
                 found.push((site, Phase::Clear, Edit { at, voxel: natural }));
             }
         }
@@ -326,10 +421,14 @@ impl Settlement {
         for (site, _, edit) in found {
             self.work[site].edits.push_back(edit);
         }
-        if let Some(e) = self.work[sites].edits.front() {
-            self.work[sites].middle = cell_of(e.at);
+        for leftovers in &mut self.work[sites..] {
+            if let Some(e) = leftovers.edits.front() {
+                leftovers.middle = cell_of(e.at);
+            }
         }
-        self.shown_stock = None;
+        for team in &mut self.teams {
+            team.shown_stock = None;
+        }
     }
 
     /// Puts one voxel into the world if the blueprint still wants it there.
@@ -351,17 +450,24 @@ impl Settlement {
 
     /// Stacks wood, stone and food in the yards to match the stock.
     fn show_stock(&mut self) {
-        if self.shown_stock == Some(self.stock) {
+        for team in 0..self.teams.len() {
+            self.show_stock_of(team);
+        }
+    }
+
+    fn show_stock_of(&mut self, team: TeamId) {
+        let Team { stock, hearth, .. } = self.teams[team];
+        if self.teams[team].shown_stock == Some(stock) {
             return;
         }
-        self.shown_stock = Some(self.stock);
+        self.teams[team].shown_stock = Some(stock);
         let mut wanted: Vec<(IVec3, Voxel)> = Vec::new();
-        let mut left = self.stock;
+        let mut left = stock;
         // Each four-voxel square of the yard holds one kind of pile, three voxels high.
-        let mut cells = self.blueprint.pile_cells.clone();
+        let mut cells: Vec<IVec2> = self.pile_cells(team).collect();
         cells.sort_by_key(|c| {
             let pile = c.div_euclid(ivec2(4, 4));
-            ((pile * 4 - self.hearth).length_squared(), pile.x, pile.y)
+            ((pile * 4 - hearth).length_squared(), pile.x, pile.y)
         });
         for heap in cells.chunk_by(|a, b| a.div_euclid(ivec2(4, 4)) == b.div_euclid(ivec2(4, 4))) {
             let pile = heap[0].div_euclid(ivec2(4, 4));
@@ -383,7 +489,7 @@ impl Settlement {
             }
         }
         let keep: HashSet<IVec3> = wanted.iter().map(|(p, _)| *p).collect();
-        for (p, v) in std::mem::take(&mut self.piles) {
+        for (p, v) in std::mem::take(&mut self.teams[team].piles) {
             if !keep.contains(&p) && self.world.get(p) == v {
                 self.world.set(p, Voxel::Air);
             }
@@ -392,7 +498,7 @@ impl Settlement {
             let now = self.world.get(p);
             if now.is_air() || now.is_stack() {
                 self.world.set(p, v);
-                self.piles.push((p, v));
+                self.teams[team].piles.push((p, v));
             }
         }
     }

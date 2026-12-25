@@ -1,7 +1,7 @@
 # Voxel RTS
 
 Paint paths, homes, yards, fields and walls on a voxel landscape, and a crowd of two-voxel-tall villagers builds
-the town to match. Written in Rust with [Bevy](https://bevy.org).
+the town to match, while a rival town grows on the other side of the lake. Written in Rust with [Bevy](https://bevy.org).
 
 ## Run it
 
@@ -9,12 +9,13 @@ You need Rust 1.97.1 or newer (`rustup update stable`). On a Mac you also need t
 line tools (`xcode-select --install`).
 
 ```sh
-cargo run                       # an empty meadow
+cargo run                       # your meadow, with a rival across the lake
+cargo run -- --solo             # a map to yourself
 cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo test                      # building rules and villagers, without a window
-cargo run --example growth      # how a town develops, as numbers
+cargo run --example growth      # how the two towns develop, as numbers
 ```
 
 The first build compiles the engine and takes several minutes. Later builds take seconds.
@@ -32,6 +33,27 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Space, F | Pause, change speed |
 | G | Turn the town's own growth on or off |
 | H | Turn accidental fires on or off |
+
+## The rival
+
+You lead the blue town in the west and the computer leads the red one in the east. Each has its own
+villagers, stores and buildings, and both cut the same trees and boulders.
+
+Ground belongs to whoever paints it first. Nobody can paint or erase on the other town's ground or
+within four voxels of it, and the brush preview turns dark there. The fire brush does not work there
+either, but the wind may still carry a fire across.
+
+The rival paints with the same brushes as you. Every six seconds it follows the first of these rules
+that applies:
+
+1. No street yet: paint one past the yard.
+2. Too few fields for its people: paint a field.
+3. A field that nothing leads to: paint a path to it.
+4. Homes are full: paint another by a street, or a new street if there is no room.
+5. Yards are full: paint another.
+6. Two dozen people or more and stone to spare: paint a wall around the town.
+
+It is peaceful for now.
 
 ## The year
 
@@ -68,7 +90,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | File | Holds |
 | --- | --- |
 | `src/sim/world.rs` | Terrain, trees, boulders and the walkable surface |
-| `src/sim/plan.rs` | What has been painted |
+| `src/sim/plan.rs` | What has been painted, and by whom |
 | `src/sim/blueprint.rs` | The building rules: plan in, voxels out |
 | `src/sim/mod.rs` | The settlement: compares blueprint and world, and queues the work |
 | `src/sim/wall.rs` | Town walls, towers and gates |
@@ -76,7 +98,8 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/fire.rs` | How fire spreads, and the bucket brigade |
 | `src/sim/season.rs` | The calendar and what it changes |
 | `src/sim/villager.rs`, `route.rs` | Jobs and path finding |
-| `src/sim/growth.rs` | How the town spreads by itself |
+| `src/sim/growth.rs` | How a town spreads by itself |
+| `src/sim/rival.rs` | The rules the computer paints by |
 | `src/game/` | Window, camera, brush, meshes and toolbar |
 
 `src/sim` does not use the window or renderer, so new rules can be tested in `tests/town.rs`.

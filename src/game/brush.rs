@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 use super::Town;
 use super::mesher::MeshParts;
+use crate::sim::PLAYER;
 use crate::sim::plan::{Cell, Tool, stamp, stroke};
 use crate::sim::world::{World, in_map};
 
@@ -147,7 +148,7 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
         return;
     }
     for c in stroke(from, to) {
-        town.0.paint(brush.tool, c, brush.size());
+        town.0.paint(PLAYER, brush.tool, c, brush.size());
     }
     brush.last = Some(to);
 }
@@ -177,7 +178,14 @@ fn show_preview(
     }
     *shown = wanted;
     let mesh = wanted.and_then(|(c, tool, size)| {
-        let cells = stamp(c, size).into_iter().map(|q| (q, colour(tool), 0.55));
+        let cells = stamp(c, size).into_iter().map(|q| {
+            // Ground that belongs to the other team, or lies too close to it, cannot be painted.
+            if town.0.plan.is_open_to(PLAYER, q) {
+                (q, colour(tool), 0.55)
+            } else {
+                (q, Color::BLACK, 0.35)
+            }
+        });
         sheet(&town.0.world, cells)
     });
     match mesh {
@@ -186,7 +194,7 @@ fn show_preview(
     };
 }
 
-/// Tints painted ground that villagers have not finished yet.
+/// Tints ground the player painted that villagers have not finished yet.
 fn show_unfinished(
     mut commands: Commands,
     town: Res<Town>,
@@ -198,7 +206,7 @@ fn show_unfinished(
         return;
     }
     *shown = town.0.revision;
-    let cells = town.0.unfinished_cells().into_iter().filter_map(|c| {
+    let cells = town.0.unfinished_cells(PLAYER).into_iter().filter_map(|c| {
         let tool = match town.0.plan.get(c) {
             Cell::Path => Tool::Path,
             Cell::Home => Tool::Home,

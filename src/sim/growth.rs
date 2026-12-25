@@ -1,104 +1,119 @@
 //! How the settlement spreads when nobody is painting.
 //!
-//! The town only ever paints on its own plan, so everything it adds follows the same building
+//! A town only ever paints its own ground, so everything it adds follows the same building
 //! rules as the player's strokes.
 
 use bevy::math::{IVec2, ivec2};
 
 use super::blueprint::{MAX_LEVEL, SIDES, SiteKind, at};
-use super::plan::{Cell, Tool, stamp};
+use super::plan::{Cell, Tool, stamp, stroke};
 use super::world::cell_index;
-use super::{MAX_VILLAGERS, STEP, Settlement, Villager};
+use super::{MAX_VILLAGERS, STEP, Settlement, TeamId, Villager};
 
 const SECONDS_BETWEEN_IDEAS: f32 = 7.0;
 const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
 /// Voxels of unfinished work per villager, not counting town walls, above which the town adds nothing new.
 const BUSY: usize = 25;
+/// Random spots to look at before giving up on an idea.
+pub(super) const TRIES: usize = 24;
 const LARGEST_HOME: usize = 330;
 /// Ground cells of field that feed one person for a year, counting fences and furrows.
 const FIELD_PER_MOUTH: usize = 20;
 
 impl Settlement {
     pub(super) fn tick_growth(&mut self) {
-        self.until_newcomer -= STEP;
-        if self.until_newcomer <= 0.0 {
-            self.until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
+        for team in 0..self.teams.len() {
+            self.grow(team);
+        }
+    }
+
+    fn grow(&mut self, team: TeamId) {
+        self.teams[team].until_newcomer -= STEP;
+        if self.teams[team].until_newcomer <= 0.0 {
+            self.teams[team].until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
             // Nobody moves to a town that could not feed them.
-            let fed = self.mouths() < self.stock.food as usize || self.mouths() == 0;
-            if fed && self.villagers.len() < self.beds() {
-                self.welcome_newcomer();
+            let mouths = self.mouths(team);
+            let fed = mouths < self.teams[team].stock.food as usize || mouths == 0;
+            if fed && self.population(team) < self.beds(team) {
+                self.welcome_newcomer(team);
             }
         }
 
-        if !self.growing {
+        if !self.teams[team].growing {
             return;
         }
-        self.until_growth -= STEP;
-        if self.until_growth > 0.0 {
+        self.teams[team].until_growth -= STEP;
+        if self.teams[team].until_growth > 0.0 {
             return;
         }
-        self.until_growth = SECONDS_BETWEEN_IDEAS;
-        // The first home is the player's to paint.
-        if self.homes().next().is_none()
-            || self.work_besides_walls() > BUSY * self.villagers.len()
-            || self.stock.wood < 20
-            || self.stock.stone < 6
-        {
+        self.teams[team].until_growth = SECONDS_BETWEEN_IDEAS;
+        // The first home is for whoever leads the town to paint.
+        if self.homes_of(team).next().is_none() || self.is_busy(team) || !self.has_supplies(team) {
             return;
         }
-        let crowded = self.villagers.len() >= self.beds() && self.villagers.len() < MAX_VILLAGERS;
-        let short_of_food = self.is_short_of_fields() && self.rng.chance(0.6);
+        let crowded = self.is_crowded(team);
+        let short_of_food = self.is_short_of_fields(team) && self.rng.chance(0.6);
         let roll = self.rng.unit();
         // Try a few spots, since most random ones do not fit.
-        for _ in 0..24 {
+        for _ in 0..TRIES {
             let done = if short_of_food {
-                self.settle_field()
+                self.settle_field(team)
             } else if roll < 0.25 {
-                self.add_storey()
+                self.add_storey(team)
             } else if roll < 0.55 {
-                self.extend_home()
+                self.extend_home(team)
             } else if roll < 0.9 || !crowded {
-                self.settle_plot()
+                self.settle_plot(team, Tool::Home)
             } else {
-                self.extend_path()
+                self.extend_path(team)
             };
             if done {
-                self.replan = true;
                 return;
             }
         }
     }
 
-    fn work_besides_walls(&self) -> usize {
+    /// Whether everyone who can live here already does.
+    pub(super) fn is_crowded(&self, team: TeamId) -> bool {
+        let people = self.population(team);
+        people >= self.beds(team) && people < MAX_VILLAGERS
+    }
+
+    /// Whether there is so much left to build that new plans can wait. Town walls do not count.
+    pub(super) fn is_busy(&self, team: TeamId) -> bool {
         let sites = self.work.iter().zip(&self.blueprint.sites);
-        sites
-            .filter(|(_, s)| s.kind != SiteKind::Wall)
+        let left: usize = sites
+            .filter(|(_, s)| s.team == team && s.kind != SiteKind::Wall)
             .map(|(w, _)| w.edits.len())
-            .sum()
+            .sum();
+        left > BUSY * self.population(team)
     }
 
-    fn welcome_newcomer(&mut self) {
-        // Newcomers walk in from the nearest finished home's door, or gather at the hearth.
-        let doors: Vec<IVec2> = self
-            .homes()
-            .flat_map(|(_, s)| s.doors.iter().copied())
-            .collect();
-        let c = self
-            .rng
-            .pick(&doors)
-            .copied()
-            .unwrap_or(self.hearth + ivec2(3, 3));
+    /// Whether there is enough in the yards to begin something new.
+    pub(super) fn has_supplies(&self, team: TeamId) -> bool {
+        let stock = self.teams[team].stock;
+        stock.wood >= 20 && stock.stone >= 6
+    }
+
+    fn welcome_newcomer(&mut self, team: TeamId) {
+        // Newcomers walk in from one of the homes' doors, or gather at the hearth.
+        let homes = self.homes_of(team);
+        let doors: Vec<IVec2> = homes.flat_map(|(_, s)| s.doors.iter().copied()).collect();
+        let hearth = self.teams[team].hearth;
+        let c = self.rng.pick(&doors).copied();
+        let c = c.unwrap_or(hearth + ivec2(3, 3));
         let look = self.rng.next_u32();
-        self.villagers.push(Villager::new(&self.world, c, look));
+        self.villagers
+            .push(Villager::new(&self.world, team, c, look));
     }
 
-    fn random_home(&mut self) -> Option<usize> {
-        let ids: Vec<usize> = self.homes().map(|(i, _)| i).collect();
+    fn random_home(&mut self, team: TeamId) -> Option<usize> {
+        let ids: Vec<usize> = self.homes_of(team).map(|(i, _)| i).collect();
         self.rng.pick(&ids).copied()
     }
 
-    fn add_storey(&mut self) -> bool {
-        let Some(i) = self.random_home() else {
+    fn add_storey(&mut self, team: TeamId) -> bool {
+        let Some(i) = self.random_home(team) else {
             return false;
         };
         let site = &self.blueprint.sites[i];
@@ -111,12 +126,13 @@ impl Settlement {
         for c in &site.cells {
             self.plan.memory[cell_index(*c)].level = site.level + 1;
         }
+        self.replan = true;
         true
     }
 
     /// Pushes a new wing out of one side of a home.
-    fn extend_home(&mut self) -> bool {
-        let Some(i) = self.random_home() else {
+    fn extend_home(&mut self, team: TeamId) -> bool {
+        let Some(i) = self.random_home(team) else {
             return false;
         };
         if self.blueprint.sites[i].cells.len() > LARGEST_HOME {
@@ -140,16 +156,16 @@ impl Settlement {
             .copied()
             .filter(|c| self.plan.get(*c) != Cell::Home)
             .collect();
-        if fresh.len() < 10 || !self.can_settle(&fresh, self.blueprint.sites[i].floor) {
+        if fresh.len() < 10 || !self.can_settle(team, &fresh, self.blueprint.sites[i].floor) {
             return false;
         }
-        self.plan.paint(&self.world, Tool::Home, &fresh);
+        self.replan |= self.plan.paint(&self.world, team, Tool::Home, &fresh);
         true
     }
 
-    /// Starts a new home beside a path.
-    fn settle_plot(&mut self) -> bool {
-        let Some(from) = self.random_path_cell() else {
+    /// Starts a new home or yard beside a path.
+    pub(super) fn settle_plot(&mut self, team: TeamId, tool: Tool) -> bool {
+        let Some(from) = self.random_path_cell(team) else {
             return false;
         };
         let Some(&side) = self.rng.pick(&SIDES) else {
@@ -159,7 +175,10 @@ impl Settlement {
         while self.plan.get(edge) == Cell::Path {
             edge += side;
         }
-        let size = self.rng.range(7, 9);
+        let size = match tool {
+            Tool::Yard => 11,
+            _ => self.rng.range(7, 9),
+        };
         let gap = self.rng.range(0, 2);
         let middle = edge + side * (size / 2 + gap);
         let plot = stamp(middle, size);
@@ -170,31 +189,34 @@ impl Settlement {
             .all(|c| !matches!(self.plan.get(*c), Cell::Home | Cell::Yard));
         if plot.len() < (size * size) as usize
             || !roomy
-            || !self.can_settle(&plot, self.world.ground(middle))
+            || !self.can_settle(team, &plot, self.world.ground(middle))
         {
             return false;
         }
-        self.plan.paint(&self.world, Tool::Home, &plot);
-        true
+        self.paint(team, tool, middle, size)
     }
 
     /// Whether the fields are too small for the people expected soon.
-    fn is_short_of_fields(&self) -> bool {
+    pub(super) fn is_short_of_fields(&self, team: TeamId) -> bool {
         let fields = self.blueprint.sites.iter();
         let cells: usize = fields
-            .filter(|s| s.kind == SiteKind::Farm)
+            .filter(|s| s.team == team && s.kind == SiteKind::Farm)
             .map(|s| s.cells.len())
             .sum();
-        cells < (self.mouths() + 5) * FIELD_PER_MOUTH
+        cells < (self.mouths(team) + 5) * FIELD_PER_MOUTH
     }
 
     /// Lays out a field behind the houses, or next to one that is already there.
-    fn settle_field(&mut self) -> bool {
-        let farmland: Vec<IVec2> = self.plan.cells_of(Cell::Farm).collect();
+    pub(super) fn settle_field(&mut self, team: TeamId) -> bool {
+        let farmland: Vec<IVec2> = self
+            .plan
+            .cells_of(Cell::Farm)
+            .filter(|c| self.plan.owner(*c) == Some(team))
+            .collect();
         let (from, gap) = if !farmland.is_empty() && self.rng.chance(0.5) {
             (self.rng.pick(&farmland).copied(), 0)
         } else {
-            (self.random_path_cell(), self.rng.range(1, 18))
+            (self.random_path_cell(team), self.rng.range(1, 18))
         };
         let (Some(from), Some(&side)) = (from, self.rng.pick(&SIDES)) else {
             return false;
@@ -213,17 +235,16 @@ impl Settlement {
             .all(|c| !matches!(self.plan.get(*c), Cell::Home | Cell::Yard));
         if plot.len() < (size * size) as usize
             || !roomy
-            || !self.can_settle(&plot, self.world.ground(middle))
+            || !self.can_settle(team, &plot, self.world.ground(middle))
         {
             return false;
         }
-        self.plan.paint(&self.world, Tool::Farm, &plot);
-        true
+        self.paint(team, Tool::Farm, middle, size)
     }
 
     /// Carries a street a little further out.
-    fn extend_path(&mut self) -> bool {
-        let Some(from) = self.random_path_cell() else {
+    pub(super) fn extend_path(&mut self, team: TeamId) -> bool {
+        let Some(from) = self.random_path_cell(team) else {
             return false;
         };
         let Some(&side) = self.rng.pick(&SIDES) else {
@@ -245,19 +266,22 @@ impl Settlement {
             .iter()
             .all(|c| super::world::in_map(*c) && self.plan.get(*c) == Cell::Empty);
         let strip = lane(1, 0);
-        if !open || !self.can_settle(&strip, self.world.ground(edge)) {
+        if !open || !self.can_settle(team, &strip, self.world.ground(edge)) {
             return false;
         }
-        self.plan.paint(&self.world, Tool::Path, &strip);
-        true
+        let mut painted = false;
+        for c in stroke(edge + side, edge + side * (length - 2)) {
+            painted |= self.paint(team, Tool::Path, c, 3);
+        }
+        painted
     }
 
-    fn random_path_cell(&mut self) -> Option<IVec2> {
+    fn random_path_cell(&mut self, team: TeamId) -> Option<IVec2> {
         let sites: Vec<&Vec<IVec2>> = self
             .blueprint
             .sites
             .iter()
-            .filter(|s| s.kind == SiteKind::Path)
+            .filter(|s| s.team == team && s.kind == SiteKind::Path)
             .map(|s| &s.cells)
             .collect();
         let total: usize = sites.iter().map(|c| c.len()).sum();
@@ -275,14 +299,15 @@ impl Settlement {
     }
 
     /// Whether the town may take these cells: empty, dry, fairly level and not cleared by hand.
-    fn can_settle(&self, cells: &[IVec2], floor: i32) -> bool {
+    fn can_settle(&self, team: TeamId, cells: &[IVec2], floor: i32) -> bool {
         cells.iter().all(|c| {
             c.x >= 6
                 && c.y >= 6
                 && c.x < super::SIZE.x - 6
                 && c.y < super::SIZE.z - 6
                 && self.plan.get(*c) == Cell::Empty
-                && !self.plan.is_kept_clear(*c)
+                && !self.plan.is_kept_clear(team, *c)
+                && self.plan.is_open_to(team, *c)
                 && !self.world.is_water(*c)
                 // Towers stand a little outside the painted wall.
                 && !self.blueprint.parts.contains_key(&at(*c, self.world.ground(*c) + 2))
