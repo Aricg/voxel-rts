@@ -281,10 +281,6 @@ fn the_town_grows_by_itself_but_not_where_the_player_erased() {
     assert!(homes(&t).len() >= 3, "only {} homes", homes(&t).len());
     assert!(area > 300, "only {area} cells of home");
     assert!(
-        homes(&t).iter().any(|s| s.level > 1),
-        "nothing gained a storey"
-    );
-    assert!(
         t.villagers.len() > 12,
         "only {} villagers",
         t.villagers.len()
@@ -917,5 +913,28 @@ fn soldiers_move_to_the_wall_nearest_the_front_line() {
             assert_eq!(Some(v.cell()), v.post);
             assert!((v.cell().x - hearth.x) * side > 10, "{:?}", v.cell());
         }
+    }
+}
+
+#[test]
+fn a_growing_town_leaves_finished_homes_alone() {
+    let mut t = Settlement::with_rival(7);
+    drag(&mut t, Tool::Path, 3, ivec2(-40, 11), ivec2(30, 11));
+    drag(&mut t, Tool::Home, 9, ivec2(-20, 20), ivec2(-20, 20));
+    let mut before: Vec<Site> = Vec::new();
+    for _ in 0..15 * 60 {
+        run(&mut t, 1.0);
+        let now = homes(&t);
+        for old in &before {
+            assert!(
+                now.iter().any(|s| s.cells == old.cells && s.level == 1),
+                "the home at {} changed",
+                old.cells[0]
+            );
+        }
+        before = now;
+    }
+    for team in [PLAYER, RIVAL] {
+        assert!(t.homes_of(team).count() > 3, "team {team} stopped building");
     }
 }

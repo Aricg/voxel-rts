@@ -123,7 +123,8 @@ except on paths.
 
 In autumn most of the town turns out to bring the harvest in, and it piles up in the yards. The
 first twelve people can forage. Everyone after that eats from the stores, and nobody new moves in
-unless there is food to spare. A growing town lays out fields of its own when it needs them.
+unless there is food to spare. A growing town lays out fields of its own when it needs them. It also adds
+new homes, but it never changes one that is already there, so homes stay one storey high.
 
 ## Fire
 

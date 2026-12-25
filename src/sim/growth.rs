@@ -1,14 +1,14 @@
 //! How the settlement spreads when nobody is painting.
 //!
 //! A town only ever paints its own ground, so everything it adds follows the same building
-//! rules as the player's strokes.
+//! rules as the player's strokes. It adds new homes but never changes one that is already there, so
+//! homes stay one storey high.
 
 use bevy::math::{IVec2, ivec2};
 
-use super::blueprint::{MAX_LEVEL, SIDES, SiteKind, at};
+use super::blueprint::{SIDES, SiteKind, at};
 use super::farm::FORAGERS;
 use super::plan::{Cell, Tool, stamp, stroke};
-use super::world::cell_index;
 use super::{MAX_VILLAGERS, STEP, Settlement, TeamId, Villager};
 
 const SECONDS_BETWEEN_IDEAS: f32 = 7.0;
@@ -17,7 +17,6 @@ const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
 const BUSY: usize = 25;
 /// Random spots to look at before giving up on an idea.
 pub(super) const TRIES: usize = 24;
-const LARGEST_HOME: usize = 330;
 /// Ground cells of field that feed one person for a year, counting fences and furrows.
 const FIELD_PER_MOUTH: usize = 20;
 
@@ -58,10 +57,8 @@ impl Settlement {
         for _ in 0..TRIES {
             let done = if short_of_food {
                 self.settle_field(team)
-            } else if roll < 0.25 {
-                self.add_storey(team)
-            } else if roll < 0.55 {
-                self.extend_home(team)
+            } else if self.beds(team) >= MAX_VILLAGERS {
+                return;
             } else if roll < 0.9 || !crowded {
                 self.settle_plot(team, Tool::Home)
             } else {
@@ -115,62 +112,6 @@ impl Settlement {
             .push(Villager::new(&self.world, team, c, look));
     }
 
-    fn random_home(&mut self, team: TeamId) -> Option<usize> {
-        let ids: Vec<usize> = self.homes_of(team).map(|(i, _)| i).collect();
-        self.rng.pick(&ids).copied()
-    }
-
-    fn add_storey(&mut self, team: TeamId) -> bool {
-        let Some(i) = self.random_home(team) else {
-            return false;
-        };
-        let site = &self.blueprint.sites[i];
-        if site.level >= MAX_LEVEL
-            || site.cells.len() < 50 * site.level as usize
-            || !self.work[i].edits.is_empty()
-        {
-            return false;
-        }
-        for c in &site.cells {
-            self.plan.memory[cell_index(*c)].level = site.level + 1;
-        }
-        self.replan = true;
-        true
-    }
-
-    /// Pushes a new wing out of one side of a home.
-    fn extend_home(&mut self, team: TeamId) -> bool {
-        let Some(i) = self.random_home(team) else {
-            return false;
-        };
-        if self.blueprint.sites[i].cells.len() > LARGEST_HOME {
-            return false;
-        }
-        let cells = self.blueprint.sites[i].cells.clone();
-        let Some(&from) = self.rng.pick(&cells) else {
-            return false;
-        };
-        let Some(&side) = self.rng.pick(&SIDES) else {
-            return false;
-        };
-        let mut edge = from;
-        while self.plan.get(edge) == Cell::Home {
-            edge += side;
-        }
-        let size = self.rng.range(5, 7);
-        let wing = stamp(edge + side * (size / 2 - 2), size);
-        let fresh: Vec<IVec2> = wing
-            .iter()
-            .copied()
-            .filter(|c| self.plan.get(*c) != Cell::Home)
-            .collect();
-        if fresh.len() < 10 || !self.can_settle(team, &fresh, self.blueprint.sites[i].floor) {
-            return false;
-        }
-        self.replan |= self.plan.paint(&self.world, team, Tool::Home, &fresh);
-        true
-    }
-
     /// Starts a new home or yard beside a path.
     pub(super) fn settle_plot(&mut self, team: TeamId, tool: Tool) -> bool {
         let Some(from) = self.random_path_cell(team) else {
@@ -187,11 +128,17 @@ impl Settlement {
             Tool::Yard => 11,
             _ => self.rng.range(7, 9),
         };
-        let gap = self.rng.range(0, 2);
+        // Some stand further back, or a town runs out of street to build along.
+        let gap = if self.rng.chance(0.3) {
+            self.rng.range(3, 14)
+        } else {
+            self.rng.range(0, 2)
+        };
         let middle = edge + side * (size / 2 + gap);
         let plot = stamp(middle, size);
-        // Leave an alley between neighbours most of the time, so streets do not fuse solid.
-        let margin = if self.rng.chance(0.2) { 0 } else { 3 };
+        // Always leave an alley, because a home that touches another one joins it, and then the
+        // finished one has to be rebuilt.
+        let margin = if self.rng.chance(0.2) { 2 } else { 3 };
         let roomy = stamp(middle, size + margin * 2)
             .iter()
             .all(|c| !matches!(self.plan.get(*c), Cell::Home | Cell::Yard));
@@ -270,7 +217,7 @@ impl Settlement {
                 .collect()
         };
         // Keep new streets well apart from old ones, or everything turns to paving.
-        let open = lane(7, 3)
+        let open = lane(4, 3)
             .iter()
             .all(|c| super::world::in_map(*c) && self.plan.get(*c) == Cell::Empty);
         let strip = lane(1, 0);
