@@ -34,8 +34,8 @@ pub enum Activity {
         material: Material,
     },
     Build,
-    /// Sowing a few beds of a field.
-    Sow,
+    /// Sowing or reaping a few beds of a field.
+    Farm,
     /// Nothing to do, so taking a stroll.
     Wander,
 }
@@ -52,6 +52,10 @@ pub struct Villager {
     pub edits: VecDeque<Edit>,
     /// Beds this villager is on the way to work on.
     pub(super) rows: VecDeque<IVec2>,
+    /// Beds cut on this trip.
+    pub(super) reaped: u32,
+    /// Units of stock in the load being brought home.
+    load: u32,
     /// Picks clothes and hair.
     pub look: u32,
     /// True while swinging a tool.
@@ -71,6 +75,8 @@ impl Villager {
             carrying: None,
             edits: VecDeque::new(),
             rows: VecDeque::new(),
+            reaped: 0,
+            load: 0,
             look,
             working: false,
             route: VecDeque::new(),
@@ -89,10 +95,21 @@ impl Villager {
         }
     }
 
-    pub(super) fn start_field_work(&mut self, rows: VecDeque<IVec2>, activity: Activity) {
+    pub(super) fn start_field_work(&mut self, rows: VecDeque<IVec2>) {
         self.rows = rows;
-        self.activity = activity;
+        self.activity = Activity::Farm;
         self.timer = 0.0;
+    }
+
+    /// Whether someone is out in the fields or bringing in what grew there.
+    pub(super) fn is_farming(&self) -> bool {
+        self.activity == Activity::Farm || self.carrying == Some(Material::Food)
+    }
+
+    pub(super) fn carry_home(&mut self, material: Material, load: u32) {
+        self.carrying = Some(material);
+        self.load = load;
+        self.activity = Activity::Deliver;
     }
 
     /// Swings a tool at a cell. Returns true each time `seconds` of work are done.
@@ -151,7 +168,8 @@ fn foot(world: &World, c: IVec2) -> Vec3 {
 
 impl Settlement {
     pub(super) fn tick_villager(&mut self, i: usize) {
-        let pace = self.calendar().pace();
+        let hunger = if self.is_hungry() { 0.75 } else { 1.0 };
+        let pace = self.calendar().pace() * hunger;
         let v = &mut self.villagers[i];
         v.previous = v.pos;
         v.working = false;
@@ -163,7 +181,11 @@ impl Settlement {
             Activity::Gather { deposit } => self.gather(i, deposit),
             Activity::Deliver => {
                 if let Some(m) = self.villagers[i].carrying.take() {
-                    *self.stock.of_mut(m) += LOAD;
+                    let load = self.villagers[i].load;
+                    *self.stock.of_mut(m) += load;
+                    if m == Material::Food {
+                        self.fields.harvested += load;
+                    }
                 }
                 self.villagers[i].activity = Activity::Idle;
             }
@@ -173,7 +195,7 @@ impl Settlement {
                 v.activity = Activity::Build;
             }
             Activity::Build => self.build(i),
-            Activity::Sow => self.tend(i),
+            Activity::Farm => self.tend(i),
             Activity::Wander => {
                 let v = &mut self.villagers[i];
                 v.timer -= STEP;
@@ -192,7 +214,7 @@ impl Settlement {
     }
 
     /// The nearest yard, or the hearth if every yard was erased.
-    fn nearest_yard(&self, from: IVec2) -> IVec2 {
+    pub(super) fn nearest_yard(&self, from: IVec2) -> IVec2 {
         self.blueprint
             .pile_cells
             .iter()
@@ -202,8 +224,8 @@ impl Settlement {
     }
 
     fn choose(&mut self, i: usize) {
-        let farmers = self.villagers.iter().filter(|v| !v.rows.is_empty()).count();
-        if farmers < self.villagers.len().div_ceil(3) && self.take_field_work(i) {
+        // Fields cannot wait, so they come first.
+        if self.take_field_work(i) {
             return;
         }
         let builders = self
@@ -382,8 +404,7 @@ impl Settlement {
             return;
         }
         v.timer = 0.0;
-        v.carrying = Some(material);
-        v.activity = Activity::Deliver;
+        v.carry_home(material, LOAD);
         self.world.harvest(id);
         let d = &mut self.world.deposits[id];
         d.claimed -= 1;

@@ -214,11 +214,13 @@ fn show_numbers(
         1 => "1 home".to_string(),
         n => format!("{n} homes"),
     };
+    let hungry = if t.is_hungry() { " (hungry)" } else { "" };
     let line = format!(
-        "{} villagers   {homes}   {} wood   {} stone",
+        "{} villagers   {homes}   {} wood   {} stone   {} food{hungry}",
         t.villagers.len(),
         t.stock.wood,
         t.stock.stone,
+        t.stock.food,
     );
     if numbers.0 != line {
         numbers.0 = line;
@@ -234,7 +236,12 @@ fn show_numbers(
         n => format!("{n} voxels to build"),
     };
     let today = t.calendar();
-    let date = format!("{}, year {}", today.season.name(), today.year);
+    let mut date = format!("{}, year {}", today.season.name(), today.year);
+    if brush.tool == Tool::Farm && !today.is_sowing_time() {
+        date += ", fields are sown again in spring";
+    } else if t.fields.harvested > 0 {
+        date += &format!(", {} food harvested", t.fields.harvested);
+    }
     let line = format!("{date}\n{speed}, {growth}, brush {}, {work}", brush.size());
     if settings.0 != line {
         settings.0 = line;

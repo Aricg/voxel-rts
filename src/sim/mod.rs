@@ -63,6 +63,7 @@ struct Work {
 pub struct Stock {
     pub wood: u32,
     pub stone: u32,
+    pub food: u32,
 }
 
 impl Stock {
@@ -70,6 +71,7 @@ impl Stock {
         match m {
             Material::Wood => self.wood,
             Material::Stone => self.stone,
+            Material::Food => self.food,
         }
     }
 
@@ -77,6 +79,7 @@ impl Stock {
         match m {
             Material::Wood => &mut self.wood,
             Material::Stone => &mut self.stone,
+            Material::Food => &mut self.food,
         }
     }
 }
@@ -120,6 +123,7 @@ impl Settlement {
             stock: Stock {
                 wood: 40,
                 stone: 24,
+                food: 40,
             },
             fields: Fields::default(),
             growing: true,
@@ -180,6 +184,7 @@ impl Settlement {
         }
         self.show_stock();
         self.tick_fields();
+        self.eat();
         self.regrow_trees();
         self.tick_growth();
     }
@@ -321,14 +326,14 @@ impl Settlement {
         }
     }
 
-    /// Stacks wood and stone in the yards to match the stock.
+    /// Stacks wood, stone and food in the yards to match the stock.
     fn show_stock(&mut self) {
         if self.shown_stock == Some(self.stock) {
             return;
         }
         self.shown_stock = Some(self.stock);
         let mut wanted: Vec<(IVec3, Voxel)> = Vec::new();
-        let (mut wood, mut stone) = (self.stock.wood, self.stock.stone);
+        let mut left = self.stock;
         // Each four-voxel square of the yard holds one kind of pile, three voxels high.
         let mut cells = self.blueprint.pile_cells.clone();
         cells.sort_by_key(|c| {
@@ -337,11 +342,12 @@ impl Settlement {
         });
         for heap in cells.chunk_by(|a, b| a.div_euclid(ivec2(4, 4)) == b.div_euclid(ivec2(4, 4))) {
             let pile = heap[0].div_euclid(ivec2(4, 4));
-            let (left, v) = if (pile.x + pile.y) % 2 == 0 {
-                (&mut wood, Voxel::StackWood)
-            } else {
-                (&mut stone, Voxel::StackStone)
+            let (kind, v) = match (pile.x + pile.y).rem_euclid(3) {
+                0 => (Material::Wood, Voxel::StackWood),
+                1 => (Material::Stone, Voxel::StackStone),
+                _ => (Material::Food, Voxel::StackFood),
             };
+            let left = left.of_mut(kind);
             for layer in 1..=3 {
                 for c in heap {
                     let floor = self.plan.memory[cell_index(*c)].floor as i32;

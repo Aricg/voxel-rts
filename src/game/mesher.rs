@@ -87,6 +87,7 @@ fn crop_size(v: Voxel) -> Option<(f32, f32)> {
         Voxel::GreensYoung => (0.5, 0.3),
         Voxel::Greens => (0.8, 0.45),
         Voxel::PumpkinVine => (0.7, 0.22),
+        Voxel::Stubble => (0.6, 0.14),
         Voxel::Pumpkin => (0.74, 0.6),
         _ => return None,
     })

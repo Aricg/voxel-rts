@@ -37,6 +37,10 @@ A season lasts two minutes and the game starts in early spring. Crops are sown f
 midsummer and stop growing in winter, trees grow back outside winter, and snow slows everyone down
 except on paths.
 
+In autumn most of the town turns out to bring the harvest in, and it piles up in the yards. The
+first twelve people can forage. Everyone after that eats from the stores, and nobody new moves in
+unless there is food to spare. A growing town lays out fields of its own when it needs them.
+
 ## Things to try
 
 - Paint two homes close together, then paint across the gap. They become one building.

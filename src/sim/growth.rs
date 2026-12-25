@@ -15,13 +15,17 @@ const SECONDS_BETWEEN_NEWCOMERS: f32 = 9.0;
 /// Voxels of unfinished work per villager above which the town adds nothing new.
 const BUSY: usize = 25;
 const LARGEST_HOME: usize = 330;
+/// Ground cells of field that feed one person for a year, counting fences and furrows.
+const FIELD_PER_MOUTH: usize = 20;
 
 impl Settlement {
     pub(super) fn tick_growth(&mut self) {
         self.until_newcomer -= STEP;
         if self.until_newcomer <= 0.0 {
             self.until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
-            if self.villagers.len() < self.beds() {
+            // Nobody moves to a town that could not feed them.
+            let fed = self.mouths() < self.stock.food as usize || self.mouths() == 0;
+            if fed && self.villagers.len() < self.beds() {
                 self.welcome_newcomer();
             }
         }
@@ -43,10 +47,13 @@ impl Settlement {
             return;
         }
         let crowded = self.villagers.len() >= self.beds() && self.villagers.len() < MAX_VILLAGERS;
+        let short_of_food = self.is_short_of_fields() && self.rng.chance(0.6);
         let roll = self.rng.unit();
         // Try a few spots, since most random ones do not fit.
         for _ in 0..24 {
-            let done = if roll < 0.25 {
+            let done = if short_of_food {
+                self.settle_field()
+            } else if roll < 0.25 {
                 self.add_storey()
             } else if roll < 0.55 {
                 self.extend_home()
@@ -160,6 +167,49 @@ impl Settlement {
             return false;
         }
         self.plan.paint(&self.world, Tool::Home, &plot);
+        true
+    }
+
+    /// Whether the fields are too small for the people expected soon.
+    fn is_short_of_fields(&self) -> bool {
+        let fields = self.blueprint.sites.iter();
+        let cells: usize = fields
+            .filter(|s| s.kind == SiteKind::Farm)
+            .map(|s| s.cells.len())
+            .sum();
+        cells < (self.mouths() + 5) * FIELD_PER_MOUTH
+    }
+
+    /// Lays out a field behind the houses, or next to one that is already there.
+    fn settle_field(&mut self) -> bool {
+        let farmland: Vec<IVec2> = self.plan.cells_of(Cell::Farm).collect();
+        let (from, gap) = if !farmland.is_empty() && self.rng.chance(0.5) {
+            (self.rng.pick(&farmland).copied(), 0)
+        } else {
+            (self.random_path_cell(), self.rng.range(1, 18))
+        };
+        let (Some(from), Some(&side)) = (from, self.rng.pick(&SIDES)) else {
+            return false;
+        };
+        let kind = self.plan.get(from);
+        let mut edge = from;
+        while self.plan.get(edge) == kind {
+            edge += side;
+        }
+        let size = self.rng.range(11, 15);
+        let middle = edge + side * (size / 2 + gap);
+        let plot = stamp(middle, size);
+        // Leave room to walk round it, and for the houses to grow a little.
+        let roomy = stamp(middle, size + 6)
+            .iter()
+            .all(|c| !matches!(self.plan.get(*c), Cell::Home | Cell::Yard));
+        if plot.len() < (size * size) as usize
+            || !roomy
+            || !self.can_settle(&plot, self.world.ground(middle))
+        {
+            return false;
+        }
+        self.plan.paint(&self.world, Tool::Farm, &plot);
         true
     }
 

@@ -24,6 +24,7 @@ pub enum Voxel {
     Fence,
     StackWood,
     StackStone,
+    StackFood,
     Hearth,
     Fire,
     // Fields
@@ -36,6 +37,7 @@ pub enum Voxel {
     Greens,
     PumpkinVine,
     Pumpkin,
+    Stubble,
     Straw,
     // Buildings
     Foundation,
@@ -63,6 +65,7 @@ pub enum Voxel {
 pub enum Material {
     Wood,
     Stone,
+    Food,
 }
 
 pub const ROOFS: [Voxel; 4] = [
@@ -91,7 +94,14 @@ impl Voxel {
         use Voxel::*;
         matches!(
             self,
-            Sprout | WheatGreen | WheatRipe | GreensYoung | Greens | PumpkinVine | Pumpkin
+            Stubble
+                | Sprout
+                | WheatGreen
+                | WheatRipe
+                | GreensYoung
+                | Greens
+                | PumpkinVine
+                | Pumpkin
         )
     }
 
@@ -104,6 +114,7 @@ impl Voxel {
                 | Fence
                 | StackWood
                 | StackStone
+                | StackFood
                 | Hearth
                 | Fire
                 | Bush
@@ -118,7 +129,10 @@ impl Voxel {
     }
 
     pub fn is_stack(self) -> bool {
-        matches!(self, Voxel::StackWood | Voxel::StackStone)
+        matches!(
+            self,
+            Voxel::StackWood | Voxel::StackStone | Voxel::StackFood
+        )
     }
 
     /// What a builder has to carry to place this. Earthworks, paving and details are free.
@@ -152,6 +166,8 @@ impl Voxel {
             Bridge => [160, 118, 74],
             Fence => [146, 106, 66],
             StackWood => [168, 116, 66],
+            StackFood => [232, 200, 112],
+            Stubble => [196, 168, 96],
             StackStone => [166, 166, 170],
             Hearth => [92, 88, 86],
             Fire => [255, 150, 40],

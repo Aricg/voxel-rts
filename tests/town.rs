@@ -235,7 +235,7 @@ fn villagers_till_and_sow_a_field_and_it_ripens() {
     run(&mut t, 60.0);
     assert!(t.fields.crops().count() > 80);
     assert!(t.fields.crops().all(|c| c.growth != Growth::Bare));
-    run(&mut t, 120.0);
+    run_to(&mut t, Season::Autumn);
     for crop in t.fields.crops() {
         assert_eq!(crop.growth, Growth::Ripe);
         let c = crop.bed.cell;
@@ -329,5 +329,39 @@ fn a_field_painted_by_midsummer_ripens_before_the_frost() {
     drag(&mut t, Tool::Farm, 11, ivec2(-22, 0), ivec2(-22, 0));
     run_to(&mut t, Season::Autumn);
     run(&mut t, 110.0);
+    let ripened =
+        |c: &voxel_rts::sim::farm::Crop| matches!(c.growth, Growth::Ripe | Growth::Stubble);
+    assert!(t.fields.crops().all(ripened));
+}
+
+#[test]
+fn villagers_bring_the_harvest_in_and_sow_again_next_year() {
+    let mut t = town();
+    drag(&mut t, Tool::Farm, 15, ivec2(-22, 0), ivec2(-22, 0));
+    run_to(&mut t, Season::Autumn);
     assert!(t.fields.crops().all(|c| c.growth == Growth::Ripe));
+    let (beds, before) = (t.fields.crops().count() as u32, t.stock.food);
+    run_to(&mut t, Season::Winter);
+    assert!(t.fields.crops().all(|c| c.growth == Growth::Stubble));
+    assert!(t.fields.harvested >= beds / 2);
+    assert_eq!(t.stock.food, before + t.fields.harvested);
+    run_to(&mut t, Season::Summer);
+    let sown =
+        |c: &voxel_rts::sim::farm::Crop| matches!(c.growth, Growth::Growing(_) | Growth::Ripe);
+    assert!(t.fields.crops().all(sown));
+}
+
+#[test]
+fn a_large_town_eats_from_its_stores_and_nobody_joins_a_hungry_one() {
+    let mut t = town();
+    drag(&mut t, Tool::Home, 15, ivec2(-24, 0), ivec2(-24, 0));
+    drag(&mut t, Tool::Home, 15, ivec2(24, 0), ivec2(24, 0));
+    run(&mut t, 600.0);
+    let people = t.villagers.len();
+    assert!(t.mouths() > 0, "only {people} villagers");
+    assert!(t.stock.food < 40);
+    t.stock.food = 0;
+    assert!(t.is_hungry());
+    run(&mut t, 60.0);
+    assert_eq!(t.villagers.len(), people);
 }

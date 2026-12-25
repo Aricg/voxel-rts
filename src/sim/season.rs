@@ -88,6 +88,11 @@ impl Calendar {
         }
     }
 
+    /// Whether ripe crops should come in. They keep standing until autumn.
+    pub fn is_harvest_time(&self) -> bool {
+        matches!(self.season, Season::Autumn | Season::Winter)
+    }
+
     /// Walking speed off the paths. Paths are kept clear of snow.
     pub fn pace(&self) -> f32 {
         1.0 - 0.3 * self.snow()

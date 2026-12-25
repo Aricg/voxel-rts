@@ -33,6 +33,7 @@ struct Load(usize);
 struct Loads {
     wood: Handle<StandardMaterial>,
     stone: Handle<StandardMaterial>,
+    food: Handle<StandardMaterial>,
     shape: Handle<Mesh>,
     skin: Handle<StandardMaterial>,
 }
@@ -58,6 +59,7 @@ fn setup(
     commands.insert_resource(Loads {
         wood: matte([176, 118, 62]),
         stone: matte([176, 176, 182]),
+        food: matte([232, 196, 100]),
         skin: matte([255, 255, 255]),
         shape: meshes.add(Cuboid::new(0.55, 0.55, 1.1)),
     });
@@ -168,6 +170,7 @@ fn show_loads(
         });
         let wanted = match carrying {
             Some(Material::Stone) => &loads.stone,
+            Some(Material::Food) => &loads.food,
             _ => &loads.wood,
         };
         if material.0 != *wanted {

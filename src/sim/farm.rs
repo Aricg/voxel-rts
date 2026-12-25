@@ -10,7 +10,7 @@ use bevy::math::{IVec2, IVec3, ivec3};
 use super::rng::hash;
 use super::season::Season;
 use super::villager::Activity;
-use super::voxel::Voxel;
+use super::voxel::{Material, Voxel};
 use super::{STEP, Settlement};
 
 /// Seconds of good weather from sowing to ripeness, give or take a little for each plant.
@@ -19,7 +19,14 @@ const RIPENS_AFTER: f32 = 100.0;
 const SECONDS_BETWEEN_LOOKS: f32 = 2.0;
 /// Beds one villager takes on at a time.
 const BEDS_PER_TRIP: usize = 10;
-const SECONDS_PER_BED: f32 = 0.25;
+const SECONDS_TO_SOW: f32 = 0.25;
+const SECONDS_TO_REAP: f32 = 0.7;
+/// Ripe beds that make one unit of food.
+const BEDS_PER_FOOD: u32 = 2;
+/// People who can live off berries and fish. Everyone beyond that eats from the stores.
+pub const FORAGERS: usize = 12;
+/// How long one person lives on one unit of food. A whole year takes four.
+const SECONDS_PER_MEAL: f32 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CropKind {
@@ -43,6 +50,8 @@ pub enum Growth {
     /// From 0 when just sown to 1.
     Growing(f32),
     Ripe,
+    /// Cut, with only the stalks left.
+    Stubble,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +70,7 @@ impl Crop {
     fn voxel(&self) -> Voxel {
         match (self.growth, self.bed.kind) {
             (Growth::Bare, _) => Voxel::Air,
+            (Growth::Stubble, _) => Voxel::Stubble,
             (Growth::Growing(g), _) if g < 0.35 => Voxel::Sprout,
             (Growth::Growing(_), CropKind::Wheat) => Voxel::WheatGreen,
             (Growth::Growing(_), CropKind::Greens) => Voxel::GreensYoung,
@@ -77,6 +87,10 @@ impl Crop {
 pub struct Fields {
     crops: BTreeMap<(i32, i32), Crop>,
     since_look: f32,
+    /// Food brought in since the start of the year.
+    pub harvested: u32,
+    /// Part of a unit of food that has been eaten already.
+    eaten: f32,
 }
 
 impl Fields {
@@ -120,10 +134,13 @@ impl Settlement {
         }
         self.fields.since_look = 0.0;
         let today = self.calendar();
+        if today.season == Season::Spring {
+            self.fields.harvested = 0;
+        }
         let thaw = today.season == Season::Spring && !today.is_sowing_time();
         for crop in self.fields.crops.values_mut() {
             let lost = match crop.growth {
-                Growth::Bare => false,
+                Growth::Bare | Growth::Stubble => false,
                 // Frost takes what did not ripen in time, and the thaw takes the rest.
                 Growth::Growing(_) => today.season == Season::Winter,
                 Growth::Ripe => thaw,
@@ -148,15 +165,30 @@ impl Settlement {
     /// Whether a bed has something to be done, and nobody doing it.
     fn needs_work(&self, crop: &Crop) -> bool {
         let soil = ivec3(crop.bed.cell.x, crop.bed.soil, crop.bed.cell.y);
-        !crop.claimed
-            && crop.growth == Growth::Bare
+        let above = self.world.get(crop.at());
+        let today = self.calendar();
+        let wanted = match crop.growth {
+            Growth::Bare | Growth::Stubble => today.is_sowing_time(),
+            Growth::Growing(_) => false,
+            Growth::Ripe => today.is_harvest_time(),
+        };
+        wanted
+            && !crop.claimed
             && self.world.get(soil) == Voxel::Tilled
-            && self.world.get(crop.at()).is_air()
+            && (above.is_air() || above.is_crop())
     }
 
     /// Claims a handful of neighbouring beds.
     pub(super) fn take_field_work(&mut self, i: usize) -> bool {
-        if !self.calendar().is_sowing_time() {
+        let today = self.calendar();
+        // Sowing leaves most people free to build, but at harvest nearly everyone helps.
+        let hands = match (today.is_sowing_time(), today.is_harvest_time()) {
+            (true, _) => self.villagers.len().div_ceil(3),
+            (_, true) => (self.villagers.len() * 2).div_ceil(3),
+            _ => return false,
+        };
+        let busy = self.villagers.iter().filter(|v| v.is_farming()).count();
+        if busy >= hands {
             return false;
         }
         let me = self.villagers[i].cell();
@@ -180,33 +212,71 @@ impl Settlement {
                 crop.claimed = true;
             }
         }
-        self.villagers[i].start_field_work(VecDeque::from(rows), Activity::Sow);
+        self.villagers[i].start_field_work(VecDeque::from(rows));
         true
     }
 
     /// Works on the next bed of a trip.
     pub(super) fn tend(&mut self, i: usize) {
         let Some(&c) = self.villagers[i].rows.front() else {
-            self.villagers[i].activity = Activity::Idle;
+            let v = &mut self.villagers[i];
+            let food = std::mem::take(&mut v.reaped).div_ceil(BEDS_PER_FOOD);
+            if food == 0 {
+                v.activity = Activity::Idle;
+                return;
+            }
+            v.carry_home(Material::Food, food);
+            let yard = self.nearest_yard(self.villagers[i].cell());
+            self.send(i, yard, 2);
             return;
         };
         if (c - self.villagers[i].cell()).abs().max_element() > 1 && self.send(i, c, 1) {
             return;
         }
-        if !self.villagers[i].work_at(c, SECONDS_PER_BED) {
+        let today = self.calendar();
+        let seconds = if today.is_harvest_time() {
+            SECONDS_TO_REAP
+        } else {
+            SECONDS_TO_SOW
+        };
+        if !self.villagers[i].work_at(c, seconds) {
             return;
         }
         self.villagers[i].rows.pop_front();
-        let sowing = self.calendar().is_sowing_time();
         // The field may have been painted over in the meantime.
         let Some(crop) = self.fields.get_mut(c) else {
             return;
         };
         crop.claimed = false;
-        if crop.growth == Growth::Bare && sowing {
-            crop.growth = Growth::Growing(0.0);
-            let (at, voxel) = (crop.at(), crop.voxel());
-            self.world.set(at, voxel);
+        match crop.growth {
+            Growth::Bare | Growth::Stubble if today.is_sowing_time() => {
+                crop.growth = Growth::Growing(0.0);
+            }
+            Growth::Ripe if today.is_harvest_time() => {
+                crop.growth = Growth::Stubble;
+                self.villagers[i].reaped += 1;
+            }
+            _ => return,
+        }
+        let (at, voxel) = (crop.at(), crop.voxel());
+        self.world.set(at, voxel);
+    }
+
+    /// People who depend on the stores.
+    pub fn mouths(&self) -> usize {
+        self.villagers.len().saturating_sub(FORAGERS)
+    }
+
+    /// Hungry towns attract nobody, and their people drag their feet.
+    pub fn is_hungry(&self) -> bool {
+        self.mouths() > 0 && self.stock.food == 0
+    }
+
+    pub(super) fn eat(&mut self) {
+        self.fields.eaten += self.mouths() as f32 * STEP / SECONDS_PER_MEAL;
+        if self.fields.eaten >= 1.0 {
+            self.fields.eaten -= 1.0;
+            self.stock.food = self.stock.food.saturating_sub(1);
         }
     }
 }
