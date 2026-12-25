@@ -1344,3 +1344,52 @@ fn aggression_burns_down_homes_past_the_front_line() {
     assert!(burning, "no fire arrows");
     assert_eq!(t.plan.get(at), Cell::Empty, "still there");
 }
+
+#[test]
+fn soldiers_on_walls_hit_each_other_with_arrows() {
+    let mut t = Settlement::with_rival(7);
+    t.teams[PLAYER].growing = false;
+    t.fires.accidents = false;
+    // Two walls facing each other, finished before there are any soldiers.
+    let row = t.teams[PLAYER].hearth.y - 60;
+    for (team, x) in [(PLAYER, SIZE.x / 2 + 22), (RIVAL, SIZE.x / 2 + 34)] {
+        for c in stroke(ivec2(x, row - 6), ivec2(x, row + 6)) {
+            t.paint(team, Tool::Wall, c, 3);
+        }
+    }
+    for _ in 0..900 {
+        run(&mut t, 1.0);
+        if t.has_walls(PLAYER) && t.has_walls(RIVAL) {
+            break;
+        }
+    }
+    assert!(t.has_walls(PLAYER) && t.has_walls(RIVAL));
+    // Whoever is first on a wall keeps the others off theirs, so everyone starts at the top.
+    for team in [PLAYER, RIVAL] {
+        let posts: Vec<IVec2> = t.teams[team].posts.iter().map(|p| p.at).collect();
+        let people = t.villagers.iter_mut().filter(|v| v.team == team);
+        for (v, at) in people.zip(posts) {
+            let top = t.world.walk(at).floor as f32 + 1.0;
+            v.pos = vec3(at.x as f32 + 0.5, top, at.y as f32 + 0.5);
+            v.edits.clear();
+            v.activity = Activity::Wander;
+        }
+        t.teams[team].soldier_share = 100;
+    }
+    let (mut us, mut them) = (0, 0);
+    for _ in 0..60 * 30 {
+        let up = |t: &Settlement| -> Vec<(u32, usize)> {
+            let up = t.villagers.iter().filter(|v| t.is_on_wall(v));
+            up.map(|v| (v.id, v.team)).collect()
+        };
+        let before = up(&t);
+        t.tick();
+        for (id, team) in before {
+            // Nothing but an arrow makes anyone run from the top of a wall.
+            if t.villager(id).is_none_or(|v| v.activity == Activity::Flee) {
+                *(if team == PLAYER { &mut us } else { &mut them }) += 1;
+            }
+        }
+    }
+    assert!(us > 0 && them > 0, "{us} of ours and {them} of theirs hit");
+}

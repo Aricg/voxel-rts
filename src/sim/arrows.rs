@@ -15,6 +15,8 @@ const SPEED: f32 = 32.0;
 const SECONDS_PER_SHOT: f32 = 2.5;
 /// How high an arrow rises on its way, as a share of the distance.
 const ARC: f32 = 0.15;
+/// The chance that the battlements stop an arrow meant for a soldier on a wall.
+const COVER: f32 = 0.5;
 
 /// What an arrow was shot at.
 #[derive(Clone, Copy)]
@@ -29,6 +31,8 @@ enum Mark {
 pub(super) struct Arrow {
     from: Vec3,
     team: TeamId,
+    /// Whether it was shot from the top of a wall.
+    from_wall: bool,
     mark: Mark,
     age: f32,
     /// How long the whole flight takes.
@@ -36,7 +40,8 @@ pub(super) struct Arrow {
 }
 
 impl Settlement {
-    /// Whether someone stands guard on top of a wall, where nobody can hit them.
+    /// Whether someone stands guard on top of a wall, where only arrows from other walls can hit
+    /// them.
     pub fn is_on_wall(&self, v: &super::Villager) -> bool {
         let c = v.cell();
         v.soldier
@@ -65,13 +70,17 @@ impl Settlement {
     }
 
     /// Whether a team's arrows may hit someone. Unlike a spear, they do so on either side of the
-    /// front line.
-    fn is_target(&self, team: TeamId, enemy: usize) -> bool {
+    /// front line. Soldiers on a wall are only hit from another, but even beside their hearth.
+    fn is_target(&self, team: TeamId, enemy: usize, from_wall: bool) -> bool {
         let v = &self.villagers[enemy];
-        v.team != team
-            && v.activity != Activity::Flee
-            && !self.is_haven(v.team, v.cell())
-            && !self.is_on_wall(v)
+        if v.team == team || v.activity == Activity::Flee {
+            return false;
+        }
+        if self.is_on_wall(v) {
+            from_wall
+        } else {
+            !self.is_haven(v.team, v.cell())
+        }
     }
 
     /// Has everyone on a wall who is ready shoot at the nearest enemy that nobody has shot at yet.
@@ -93,7 +102,7 @@ impl Settlement {
                 continue;
             }
             let targets: Vec<usize> = (0..self.villagers.len())
-                .filter(|&e| self.is_target(team, e))
+                .filter(|&e| self.is_target(team, e, true))
                 .collect();
             for i in archers {
                 let me = self.villagers[i].cell();
@@ -151,6 +160,7 @@ impl Settlement {
     }
 
     fn loose(&mut self, i: usize, at: IVec2, mark: Mark, goal: Vec3) {
+        let from_wall = self.is_on_wall(&self.villagers[i]);
         let v = &mut self.villagers[i];
         v.next_shot = self.elapsed + SECONDS_PER_SHOT;
         v.target = at;
@@ -158,6 +168,7 @@ impl Settlement {
         self.arrows.push(Arrow {
             from,
             team: v.team,
+            from_wall,
             mark,
             age: 0.0,
             seconds: from.distance(goal) / SPEED,
@@ -170,7 +181,7 @@ impl Settlement {
             if let Mark::Person(enemy) = arrow.mark
                 && !self
                     .index_of(enemy)
-                    .is_some_and(|e| self.is_target(arrow.team, e))
+                    .is_some_and(|e| self.is_target(arrow.team, e, arrow.from_wall))
             {
                 continue;
             }
@@ -181,7 +192,11 @@ impl Settlement {
             }
             match arrow.mark {
                 Mark::Person(enemy) => {
-                    if let Some(e) = self.index_of(enemy) {
+                    let Some(e) = self.index_of(enemy) else {
+                        continue;
+                    };
+                    let covered = self.is_on_wall(&self.villagers[e]);
+                    if !(covered && self.rng.chance(COVER)) {
                         self.hit(e);
                     }
                 }

@@ -105,7 +105,8 @@ Arrows fly 16 voxels plus the aggression, so they reach that far, and soldiers o
 that too. A building past the line is erased only after a fire arrow has hit it. At 0 soldiers keep to
 their own side, apart from those on a wall, as described below.
 
-On top of a wall nobody can hit a soldier, not even with an arrow. From there they shoot at anyone from
+On top of a wall only arrows from another wall can hit a soldier, and the battlements stop half of
+those. From there they shoot at anyone from
 the other town within 16 voxels, on either side of the front line, once every two and a half seconds.
 An arrow kills or sends running with the same odds as a spear.
 
