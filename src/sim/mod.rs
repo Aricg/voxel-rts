@@ -122,6 +122,13 @@ const AGGRESSION: u32 = 20;
 /// What [`Settlement::attacks`] starts at.
 const ATTACKS: u32 = 50;
 
+/// Which town outlived the other, and when in game time that was settled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ending {
+    pub winner: TeamId,
+    pub at: f32,
+}
+
 /// One town: where it began, what it owns, and how it is getting on.
 pub struct Team {
     pub hearth: IVec2,
@@ -201,6 +208,8 @@ pub struct Settlement {
     pub villager_cap: usize,
     /// How often and how strongly a town that the computer leads attacks, from 0 for never to 100.
     pub attacks: u32,
+    /// How the game ended, once one of the towns has nobody left.
+    pub ending: Option<Ending>,
     work: Vec<Work>,
     /// Every voxel that builders changed, so it can be put back when plans change.
     touched: HashSet<IVec3>,
@@ -259,6 +268,7 @@ impl Settlement {
             elapsed: 0.0,
             villager_cap: MAX_VILLAGERS,
             attacks: ATTACKS,
+            ending: None,
             work: Vec::new(),
             touched: HashSet::default(),
             laid: HashMap::default(),
@@ -425,6 +435,11 @@ impl Settlement {
 
     pub fn population(&self, team: TeamId) -> usize {
         self.people(team).count()
+    }
+
+    /// Whether a town has lost all its people. Nobody moves there any more, whatever still stands.
+    pub fn has_fallen(&self, team: TeamId) -> bool {
+        self.ending.is_some_and(|e| e.winner != team)
     }
 
     /// Where a team can pile up its stock.

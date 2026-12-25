@@ -203,6 +203,13 @@ The **Rival raids** slider sets how often they come and how many are called up. 
 which leaves five minutes between attacks. At 100% it is two minutes, and at 0 there are none, and those
 under way turn back.
 
+## Winning and losing
+
+You win when the rival has no people left, and lose when you have none. The game pauses and shows how
+long it took and how many died. **New game** starts on a new map and keeps your sliders, except for
+the share of soldiers. **Keep playing** or **Look around** closes the message. Nobody moves to a town
+that has fallen, even if it still has homes. With `--solo` there is no end.
+
 ## The front line
 
 The white line on the ground is where the pull of the two towns balances, an idea and a curve taken
@@ -275,6 +282,7 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/front.rs` | The pull of each town's buildings, and the front line between them |
 | `src/sim/rival.rs` | The rules the computer paints by |
 | `src/sim/attack.rs` | When and where the computer attacks |
+| `src/game/ending.rs` | The message when a town has fallen, and starting over |
 | `src/game/` | Window, camera, brush, meshes and toolbar |
 
 `src/sim` does not use the window or renderer, so new rules can be tested in `tests/town.rs`.

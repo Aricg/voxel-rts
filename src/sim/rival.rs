@@ -49,6 +49,9 @@ impl Settlement {
     pub(super) fn tick_rivals(&mut self) {
         for team in 0..self.teams.len() {
             self.tick_war(team);
+            if self.has_fallen(team) {
+                continue;
+            }
             let Some(brain) = &mut self.teams[team].brain else {
                 continue;
             };

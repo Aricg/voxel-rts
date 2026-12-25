@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 
+use super::ending::NewGame;
 use super::mesher::{MeshParts, cube, linear};
 use super::{Clock, Town};
 use crate::sim::TeamId;
@@ -51,9 +52,28 @@ struct Loads {
     skin: Handle<StandardMaterial>,
 }
 
+/// The id of the next person who has no figure yet.
+#[derive(Resource, Default)]
+struct Next(u32);
+
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup)
+    app.init_resource::<Next>()
+        .add_observer(clear)
+        .add_systems(Startup, setup)
         .add_systems(Update, (welcome, dress, pose, show_loads, fall).chain());
+}
+
+/// Takes everyone from the last game off the map. Ids start again from zero in the next one.
+fn clear(
+    _: On<NewGame>,
+    mut commands: Commands,
+    mut next: ResMut<Next>,
+    people: Query<Entity, Or<(With<Person>, With<Fallen>)>>,
+) {
+    next.0 = 0;
+    for entity in &people {
+        commands.entity(entity).despawn();
+    }
 }
 
 fn setup(
@@ -131,11 +151,11 @@ fn welcome(
     town: Res<Town>,
     loads: Res<Loads>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut next: Local<u32>,
+    mut next: ResMut<Next>,
 ) {
-    let first = *next;
+    let first = next.0;
     for villager in town.0.villagers.iter().filter(|v| v.id >= first) {
-        *next = villager.id + 1;
+        next.0 = villager.id + 1;
         commands.spawn((
             Person {
                 id: villager.id,

@@ -9,15 +9,16 @@ use bevy::ui_widgets::{
 };
 
 use super::brush::{Brush, colour};
+use super::ending::Card;
 use super::{Clock, Effort, Town};
 use crate::sim::plan::Tool;
 use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};
 
-const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
-const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
-const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
-const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
+pub const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
+pub const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
+pub const BUTTON_HOVERED: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
+pub const TEXT: Color = Color::srgb(0.95, 0.94, 0.90);
+pub const QUIET: Color = Color::srgb(0.70, 0.72, 0.74);
 const SHORT: Color = Color::srgb(1.0, 0.70, 0.32);
 const FULL: Color = Color::srgb(1.0, 0.36, 0.32);
 const DISABLED: Color = Color::srgb(0.54, 0.56, 0.58);
@@ -128,7 +129,7 @@ pub fn plugin(app: &mut App) {
     );
 }
 
-fn label(text: &str, size: f32, colour: Color) -> impl Bundle {
+pub fn label(text: &str, size: f32, colour: Color) -> impl Bundle {
     (
         Text::new(text),
         TextFont {
@@ -139,7 +140,7 @@ fn label(text: &str, size: f32, colour: Color) -> impl Bundle {
     )
 }
 
-fn panel(node: Node) -> impl Bundle {
+pub fn panel(node: Node) -> impl Bundle {
     (
         Node {
             position_type: PositionType::Absolute,
@@ -407,6 +408,7 @@ fn shortcuts(
     mut brush: ResMut<Brush>,
     mut clock: ResMut<Clock>,
     mut town: ResMut<Town>,
+    card: Query<(), With<Card>>,
 ) {
     for (tool, _, key) in TOOLS {
         if keys.just_pressed(key) {
@@ -419,7 +421,8 @@ fn shortcuts(
     if keys.just_pressed(KeyCode::BracketRight) {
         brush.resize(2);
     }
-    if keys.just_pressed(KeyCode::Space) {
+    // The message at the end of the game holds everything still until it is closed.
+    if keys.just_pressed(KeyCode::Space) && card.is_empty() {
         clock.paused = !clock.paused;
     }
     if keys.just_pressed(KeyCode::KeyF) {

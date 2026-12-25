@@ -1493,6 +1493,41 @@ fn the_game_goes_on_when_a_town_is_wiped_out() {
 }
 
 #[test]
+fn the_game_is_won_when_the_last_of_the_rivals_people_dies() {
+    let mut t = garrison();
+    // A home with free beds would draw newcomers to a town that is still in the game.
+    let at = t.teams[RIVAL].hearth + ivec2(20, 0);
+    rival_home(&mut t, at);
+    t.teams[PLAYER].soldier_share = 50;
+    run(&mut t, 40.0);
+    assert!(t.beds(RIVAL) > 0, "the rival has no home to refill");
+    t.teams[RIVAL].stock.food = 500;
+    let last = t.people(RIVAL).next().unwrap().id;
+    t.villagers.retain(|v| v.team == PLAYER || v.id == last);
+    let below = t.teams[PLAYER].posts[0].at + ivec2(12, 0);
+    let height = t.world.surface(below) as f32 + 1.0;
+    for _ in 0..(120.0 / STEP) as u32 {
+        assert_eq!(t.ending, None);
+        // Newcomers would keep the town alive.
+        t.villagers.retain(|v| v.team == PLAYER || v.id == last);
+        let Some(v) = t.villagers.iter_mut().find(|v| v.id == last) else {
+            break;
+        };
+        v.pos = below.as_vec2().extend(height).xzy() + vec3(0.5, 0.0, 0.5);
+        t.tick();
+        if t.ending.is_some() {
+            break;
+        }
+    }
+    let ending = t.ending.expect("the game is over");
+    assert_eq!(ending.winner, PLAYER);
+    assert_eq!(t.newcomers_expected(RIVAL), 0);
+    run(&mut t, 60.0);
+    assert_eq!(t.population(RIVAL), 0, "somebody moved to a fallen town");
+    assert_eq!(t.ending, Some(ending));
+}
+
+#[test]
 fn soldiers_on_walls_hit_each_other_with_arrows() {
     let mut t = Settlement::with_rival(7);
     t.teams[PLAYER].growing = false;

@@ -3,6 +3,7 @@
 mod arrows;
 mod brush;
 mod camera;
+mod ending;
 mod flames;
 mod front;
 mod gates;
@@ -98,6 +99,7 @@ pub fn run() -> AppExit {
             rally::plugin,
             brush::plugin,
             hud::plugin,
+            ending::plugin,
             options::plugin,
         ))
         .add_systems(PreUpdate, advance)

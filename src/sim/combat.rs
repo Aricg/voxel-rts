@@ -7,7 +7,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 use super::plan::stamp;
 use super::raid::Target;
 use super::villager::Activity;
-use super::{STEP, Settlement, TeamId};
+use super::{Ending, PLAYER, RIVAL, STEP, Settlement, TeamId};
 
 const SECONDS_BETWEEN_LOOKS: f32 = 0.5;
 /// Soldiers who go after the same person.
@@ -279,6 +279,22 @@ impl Settlement {
             self.teams[self.villagers[i].team].lost += 1;
             // Keeps the others in order, which `index_of` relies on.
             self.villagers.remove(i);
+            self.settle_ending();
+        }
+    }
+
+    /// Ends the game when the last person of a town has died.
+    fn settle_ending(&mut self) {
+        if self.ending.is_some() || self.teams.len() < 2 {
+            return;
+        }
+        let mut teams = 0..self.teams.len();
+        if let Some(loser) = teams.find(|t| self.population(*t) == 0) {
+            let winner = if loser == PLAYER { RIVAL } else { PLAYER };
+            self.ending = Some(Ending {
+                winner,
+                at: self.elapsed,
+            });
         }
     }
 

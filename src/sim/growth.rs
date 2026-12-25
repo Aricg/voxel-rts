@@ -28,6 +28,9 @@ impl Settlement {
     }
 
     fn grow(&mut self, team: TeamId) {
+        if self.has_fallen(team) {
+            return;
+        }
         self.teams[team].until_newcomer -= STEP;
         if self.teams[team].until_newcomer <= 0.0 {
             self.teams[team].until_newcomer = SECONDS_BETWEEN_NEWCOMERS;
@@ -72,6 +75,9 @@ impl Settlement {
 
     /// How many more people will join with the food and homes there are now, one after another.
     pub fn newcomers_expected(&self, team: TeamId) -> usize {
+        if self.has_fallen(team) {
+            return 0;
+        }
         let people = self.population(team);
         // The first to need stored food may join even when there is none.
         let fed = FORAGERS + (self.teams[team].stock.food as usize).max(1);

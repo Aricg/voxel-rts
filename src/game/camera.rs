@@ -7,6 +7,7 @@ use bevy::light::CascadeShadowConfig;
 use bevy::prelude::*;
 
 use super::Town;
+use super::ending::NewGame;
 use super::options::{Canvas, Options};
 use super::terrain::shadow_cascades;
 use crate::sim::{PLAYER, SIZE};
@@ -59,7 +60,15 @@ impl Pose {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(Update, steer);
+    app.add_observer(go_home)
+        .add_systems(Startup, setup)
+        .add_systems(Update, steer);
+}
+
+/// Heads back to the player's town when a new game begins.
+fn go_home(_: On<NewGame>, town: Res<Town>, mut rig: Single<&mut Rig>) {
+    let hearth = town.0.teams[PLAYER].hearth.as_vec2();
+    rig.goal.focus = vec3(hearth.x, rig.goal.focus.y, hearth.y);
 }
 
 fn setup(
