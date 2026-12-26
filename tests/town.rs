@@ -7,7 +7,7 @@ use voxel_rts::sim::gate::Gate;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::{Material, Voxel};
-use voxel_rts::sim::{Activity, PLAYER, RIVAL, SIZE, STEP, Settlement};
+use voxel_rts::sim::{Activity, MOST_IN_ONE_SPACE, PLAYER, RIVAL, SIZE, STEP, Settlement};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -281,6 +281,32 @@ fn trees_and_boulders_are_cleared_before_building() {
     finish(&mut t);
     assert_eq!(t.world.deposits[id].loads, 0);
     assert_eq!(homes(&t).len(), 1);
+    assert_matches_blueprint(&t);
+}
+
+#[test]
+fn only_a_few_people_work_on_the_same_boulder() {
+    let mut t = town();
+    settle(&mut t, PLAYER, 30);
+    let h = t.teams[PLAYER].hearth;
+    let boulders = (0..t.world.deposits.len())
+        .filter(|id| t.world.deposits[*id].voxels[0].1 == Voxel::Boulder);
+    let id = boulders
+        .min_by_key(|id| (t.world.deposits[*id].cell - h).length_squared())
+        .expect("a boulder");
+    t.paint(PLAYER, Tool::Home, t.world.deposits[id].cell, 9);
+    let mut most = 0;
+    for _ in 0..(300.0 / STEP) as u32 {
+        t.tick();
+        let gather = Activity::Gather { deposit: id };
+        most = most.max(t.villagers.iter().filter(|v| v.activity == gather).count());
+        if t.world.deposits[id].loads == 0 {
+            break;
+        }
+    }
+    assert_eq!(t.world.deposits[id].loads, 0, "the boulder is still there");
+    assert_eq!(most, MOST_IN_ONE_SPACE);
+    finish(&mut t);
     assert_matches_blueprint(&t);
 }
 
@@ -604,8 +630,10 @@ fn the_wood_and_stone_a_town_needs_are_what_its_builders_use() {
     t.teams[PLAYER].stock.stone = need.stone;
     finish(&mut t);
     let left = t.teams[PLAYER].stock;
-    // Wall builders use both, and always leave eight units of each for homes.
-    assert_eq!((left.wood, left.stone), (8, 8));
+    // Wall builders use both, and always leave eight units of each for homes. Builders who look
+    // ahead for room may join up loads, which saves a few, but they never need more.
+    assert!((8..=16).contains(&left.wood), "{left:?}");
+    assert!((8..=16).contains(&left.stone), "{left:?}");
     assert_eq!(t.needed(PLAYER).stone, 0);
 }
 
@@ -1004,6 +1032,12 @@ fn garrison() -> Settlement {
     t
 }
 
+/// A place on the player's wall where a soldier stands.
+fn manned_post(t: &Settlement) -> IVec2 {
+    let on_it = t.people(PLAYER).filter(|v| t.is_on_wall(v));
+    on_it.filter_map(|v| v.post).next().expect("a guard")
+}
+
 #[test]
 fn soldiers_go_after_builders_on_their_side_and_leave_the_plans() {
     let mut t = garrison();
@@ -1140,7 +1174,35 @@ fn the_cap_only_limits_who_may_join() {
 #[test]
 fn soldiers_man_a_wall_across_the_front_line() {
     let mut t = garrison();
+    // Off duty until the wall stands, or they might beat the rival before that.
+    t.teams[PLAYER].soldier_share = 0;
+    run(&mut t, 2.0);
     let at = ivec2(front_line(&t) + 20, t.teams[PLAYER].hearth.y - 60);
+    // Homes of the rival's hold the line there, or this wall would push it past itself.
+    settle(&mut t, RIVAL, 20);
+    let homes = [-13, 0, 13].map(|y| at + ivec2(22, y));
+    for c in homes {
+        assert!(t.paint(RIVAL, Tool::Home, c, 11));
+    }
+    let stand = |t: &Settlement| {
+        let near = |p: &IVec3| {
+            let c = ivec2(p.x, p.z);
+            homes.iter().any(|h| (c - *h).abs().max_element() <= 5)
+        };
+        let mut parts = t.blueprint.parts.iter().filter(|(p, _)| near(p));
+        parts.all(|(p, part)| t.world.get(*p) == part.voxel)
+    };
+    for _ in 0..900 {
+        run(&mut t, 1.0);
+        if stand(&t) {
+            break;
+        }
+    }
+    assert!(stand(&t), "the rival's homes are not finished");
+    // One person keeps the rival in the game, without soldiers to go after the builders.
+    let last = t.people(RIVAL).next().unwrap().id;
+    t.villagers.retain(|v| v.team == PLAYER || v.id == last);
+    t.villager_cap = 1;
     for c in stroke(at - ivec2(0, 6), at + ivec2(0, 6)) {
         t.paint(PLAYER, Tool::Wall, c, 3);
     }
@@ -1153,6 +1215,7 @@ fn soldiers_man_a_wall_across_the_front_line() {
         run(&mut t, 1.0);
     }
     assert_eq!(t.work_left_for(PLAYER), 0);
+    t.teams[PLAYER].soldier_share = 50;
     run(&mut t, 90.0);
 
     // The wall's own ground is the player's, and not a voxel more.
@@ -1214,7 +1277,7 @@ fn soldiers_fill_the_walls_before_anyone_patrols_below() {
 #[test]
 fn soldiers_on_a_wall_shoot_and_cannot_be_hit() {
     let mut t = garrison();
-    let post = t.teams[PLAYER].posts[0].at;
+    let post = manned_post(&t);
     let guard = t.people(PLAYER).find(|v| v.post == Some(post)).unwrap().id;
     let (mut shots, mut hits) = (0, 0);
     for _ in 0..8 {
@@ -1490,7 +1553,12 @@ fn the_game_goes_on_when_a_town_is_wiped_out() {
         assert_eq!(t.plan.get(hearth), Cell::Empty);
         let winner = PLAYER + RIVAL - loser;
         assert!(t.population(winner) > 0);
-        assert!(t.people(winner).any(|v| v.pos != v.previous));
+        // Everyone may stand still for a moment.
+        let moved = (0..(10.0 / STEP) as u32).any(|_| {
+            t.tick();
+            t.people(winner).any(|v| v.pos != v.previous)
+        });
+        assert!(moved);
     }
 }
 
@@ -1506,7 +1574,7 @@ fn the_game_is_won_when_the_last_of_the_rivals_people_dies() {
     t.teams[RIVAL].stock.food = 500;
     let last = t.people(RIVAL).next().unwrap().id;
     t.villagers.retain(|v| v.team == PLAYER || v.id == last);
-    let below = t.teams[PLAYER].posts[0].at + ivec2(12, 0);
+    let below = manned_post(&t) + ivec2(12, 0);
     let height = t.world.surface(below) as f32 + 1.0;
     for _ in 0..(120.0 / STEP) as u32 {
         assert_eq!(t.ending, None);
@@ -1515,6 +1583,10 @@ fn the_game_is_won_when_the_last_of_the_rivals_people_dies() {
         let Some(v) = t.villagers.iter_mut().find(|v| v.id == last) else {
             break;
         };
+        // Soldiers let go of whoever runs away, so this one turns back at once.
+        if v.activity == Activity::Flee {
+            v.activity = Activity::Idle;
+        }
         v.pos = below.as_vec2().extend(height).xzy() + vec3(0.5, 0.0, 0.5);
         t.tick();
         if t.ending.is_some() {
@@ -1758,6 +1830,9 @@ fn gates_open_only_for_their_own_town() {
 #[test]
 fn soldiers_storm_a_wall_on_their_side_from_behind() {
     let mut t = garrison();
+    // Off duty until the wall stands, or they might beat the rival before that.
+    t.teams[PLAYER].soldier_share = 0;
+    run(&mut t, 2.0);
     let at = ivec2(front_line(&t) + 24, t.teams[PLAYER].hearth.y - 60);
     for c in stroke(at - ivec2(0, 6), at + ivec2(0, 6)) {
         t.paint(PLAYER, Tool::Wall, c, 3);
@@ -1767,11 +1842,13 @@ fn soldiers_storm_a_wall_on_their_side_from_behind() {
         t.paint(RIVAL, Tool::Wall, c, 3);
     }
     for _ in 0..900 {
-        if t.work_left_for(PLAYER) + t.work_left_for(RIVAL) == 0 {
+        // The rival never stops building, so do not wait for the rest of its town.
+        if t.work_left_for(PLAYER) == 0 && t.has_walls(RIVAL) {
             break;
         }
         run(&mut t, 1.0);
     }
+    t.teams[PLAYER].soldier_share = 50;
     run(&mut t, 90.0);
     t.teams[RIVAL].soldier_share = 60;
     // Some were at work near the wall, and have to get away from it first.

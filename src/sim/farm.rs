@@ -9,7 +9,7 @@ use bevy::math::{IVec2, IVec3, ivec3};
 
 use super::rng::hash;
 use super::season::Season;
-use super::villager::Activity;
+use super::villager::{Activity, has_room};
 use super::voxel::{Material, Voxel};
 use super::{STEP, Settlement, TeamId};
 
@@ -224,7 +224,9 @@ impl Settlement {
             })
             .map(|c| c.bed.cell)
             .collect();
-        let Some(&first) = ready.iter().min_by_key(|c| (**c - me).length_squared()) else {
+        let workplaces = self.workplaces(team);
+        let roomy = ready.iter().filter(|c| has_room(&workplaces, **c));
+        let Some(&first) = roomy.min_by_key(|c| (**c - me).length_squared()) else {
             return false;
         };
         let mut rows: Vec<IVec2> = ready

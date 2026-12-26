@@ -46,7 +46,7 @@ pub use rng::{fbm, hash};
 use route::Router;
 use season::Season;
 use soldiers::Post;
-pub use villager::{Activity, Villager};
+pub use villager::{Activity, MOST_IN_ONE_SPACE, ONE_SPACE, Villager};
 use voxel::{Material, Voxel};
 pub use world::SIZE;
 use world::{CELLS, DEPOSIT_REACH, World, cell_at, cell_index};

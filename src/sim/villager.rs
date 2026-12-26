@@ -24,6 +24,12 @@ const LOW_STOCK: u32 = 20;
 /// Large sites have room for more builders at once.
 const FEWEST_BUILDERS: usize = 4;
 const CELLS_PER_BUILDER: usize = 30;
+/// The most people of one town who work in the same space, and how far that space reaches from
+/// the spot each of them works on.
+pub const MOST_IN_ONE_SPACE: usize = 3;
+pub const ONE_SPACE: i32 = 2;
+/// How many loads ahead a builder looks for a part of a site where there is room.
+const RUNS_AHEAD: usize = 6;
 /// Builders bring one load for each stretch of this many voxels between the yard and the site.
 const VOXELS_PER_EXTRA_LOAD: i32 = 40;
 const MOST_LOADS: i32 = 5;
@@ -263,6 +269,12 @@ impl Villager {
     }
 }
 
+/// Whether one more person can work on a spot without crowding those already there.
+pub(super) fn has_room(workplaces: &[IVec2], c: IVec2) -> bool {
+    let near = |p: &&IVec2| (**p - c).abs().max_element() <= ONE_SPACE;
+    workplaces.iter().filter(near).count() < MOST_IN_ONE_SPACE
+}
+
 fn foot(world: &World, c: IVec2) -> Vec3 {
     vec3(
         c.x as f32 + 0.5,
@@ -444,6 +456,18 @@ impl Settlement {
         self.stroll(i);
     }
 
+    /// The spots a team's people work on or are on the way to. Firefighters and soldiers do not
+    /// count, since they have to crowd together.
+    pub fn workplaces(&self, team: TeamId) -> Vec<IVec2> {
+        let spot = |v: &Villager| match v.activity {
+            Activity::Gather { deposit } => Some(self.world.deposits[deposit].cell),
+            Activity::Fetch { .. } | Activity::Build => v.edits.front().map(|e| cell_of(e.at)),
+            Activity::Farm => v.rows.front().copied(),
+            _ => None,
+        };
+        self.people(team).filter_map(spot).collect()
+    }
+
     fn stroll(&mut self, i: usize) {
         let team = self.villagers[i].team;
         let near = self.villagers[i].cell();
@@ -496,6 +520,7 @@ impl Settlement {
                 crowd[part.site] += 1;
             }
         }
+        let workplaces = self.workplaces(team);
         let best = (0..self.work.len())
             .filter(|&w| {
                 let work = &self.work[w];
@@ -512,6 +537,7 @@ impl Settlement {
                     && self.is_clear(w)
                     && self.can_reach(i, cell_of(e.at), REACH - 1)
                     && crowd[w] < self.room_for_builders(w)
+                    && self.roomy_run(w, &workplaces).is_some()
             })
             .min_by_key(|&w| {
                 // Tilling is quick and crops need the time, so it goes ahead of building.
@@ -524,6 +550,11 @@ impl Settlement {
                 (rank, (self.work[w].middle - me).length_squared())
             });
         let Some(w) = best else { return false };
+        let Some(from) = self.roomy_run(w, &workplaces) else {
+            return false;
+        };
+        // Whatever comes before that is left for the people who are already there.
+        let skipped: Vec<Edit> = self.work[w].edits.drain(..from).collect();
 
         // Usually that is a single run of one material. A trip to a far site takes several runs, with
         // whatever each of them needs.
@@ -559,6 +590,9 @@ impl Settlement {
                 break;
             }
         }
+        for e in skipped.into_iter().rev() {
+            self.work[w].edits.push_front(e);
+        }
         self.revision += 1;
         self.villagers[i].edits = edits;
         match fetch {
@@ -570,6 +604,26 @@ impl Settlement {
             None => self.villagers[i].activity = Activity::Build,
         }
         true
+    }
+
+    /// Where in a site's list of work there is room for one more builder. They look only a little
+    /// ahead, and for the same material, so that a site still goes up from the bottom. It is always
+    /// the start of a load, so a site never takes more loads than [`Settlement::needed`] counts.
+    fn roomy_run(&self, w: usize, workplaces: &[IVec2]) -> Option<usize> {
+        let edits = &self.work[w].edits;
+        let first = edits.front()?.voxel.material();
+        let load = self.voxels_per_load(w);
+        let mut from = 0;
+        for _ in 0..RUNS_AHEAD {
+            let e = edits.get(from)?;
+            let material = e.voxel.material();
+            if material == first && has_room(workplaces, cell_of(e.at)) {
+                return Some(from);
+            }
+            let rest = edits.range(from..).take(load);
+            from += rest.take_while(|e| e.voxel.material() == material).count();
+        }
+        None
     }
 
     /// How many voxels of a site one unit of material makes.
@@ -683,9 +737,10 @@ impl Settlement {
             .filter(|w| w.team == team)
             .flat_map(|w| w.blocked_by.iter().copied())
             .collect();
+        let workplaces = self.workplaces(team);
         let free = |id: &usize| {
             let d = &self.world.deposits[*id];
-            d.loads > d.claimed && self.can_reach(i, d.cell, 2)
+            d.loads > d.claimed && self.can_reach(i, d.cell, 2) && has_room(&workplaces, d.cell)
         };
         let distance = |id: &usize| (self.world.deposits[*id].cell - me).length_squared();
         let nearest = |m: Material| {
