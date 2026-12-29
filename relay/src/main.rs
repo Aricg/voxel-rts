@@ -7,7 +7,7 @@ use voxel_relay::{PORT, Server};
 
 fn main() -> ExitCode {
     let address = std::env::args().nth(1);
-    let address = address.unwrap_or(format!("0.0.0.0:{PORT}"));
+    let address = address.unwrap_or(format!("127.0.0.1:{PORT}"));
     let server = match TcpListener::bind(&address).and_then(Server::start) {
         Ok(server) => server,
         Err(why) => {

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::message::{FromServer, PROTOCOL, ToServer, read_frame};
 use crate::room::{Connection, Guest, Room};
+use crate::upgrade;
 
 /// Real time between turns, and the steps of the simulation in each of them at normal speed. The game
 /// takes 30 steps a second.
@@ -139,6 +140,9 @@ fn serve(hall: &Hall, mut stream: TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(GREETING))?;
     stream.set_write_timeout(Some(SILENCE))?;
+    if !upgrade::answer(&mut stream)? {
+        return Ok(());
+    }
     let hello = ToServer::read(&read_frame(&mut stream)?);
     let Some(ToServer::Hello {
         protocol,

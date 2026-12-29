@@ -13,7 +13,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use voxel_relay::{FromServer, PORT, PROTOCOL, State, TICKS_PER_TURN, ToServer, Turn, read_frame};
+use voxel_relay::{
+    FromServer, PROTOCOL, PUBLIC_PORT, State, TICKS_PER_TURN, ToServer, Turn, ask, read_frame,
+};
 
 use bevy::platform::cell::SyncCell;
 
@@ -72,6 +74,7 @@ impl Caller {
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(SILENCE))?;
         stream.set_write_timeout(Some(SILENCE))?;
+        ask(&mut stream)?;
         let hello = ToServer::Hello {
             protocol: PROTOCOL,
             rules: rules(),
@@ -206,7 +209,7 @@ impl Session {
         let address = if has_port {
             address.into()
         } else {
-            format!("{address}:{PORT}")
+            format!("{address}:{PUBLIC_PORT}")
         };
         let caller = Caller {
             address,

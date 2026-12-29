@@ -76,16 +76,22 @@ package of its own that needs nothing but Rust, and compiles in seconds:
 
 ```sh
 cargo build --release -p voxel-relay
-target/release/voxel-relay            # listens on port 7878
-target/release/voxel-relay [::]:9000  # or on another address
+target/release/voxel-relay               # listens on 127.0.0.1:7878
+target/release/voxel-relay 0.0.0.0:7878  # also for other computers, without Nginx
 ```
 
-To keep it running on Linux with systemd, open TCP port 7878 in the firewall and then:
+To try it on one computer, join `localhost:7878` twice.
+
+On a real server it sits behind Nginx on port 80, which it can share with websites: a game starts with
+an ordinary HTTP upgrade request for the host `voxel.test`, whatever address you typed. With systemd:
 
 ```sh
 sudo install target/release/voxel-relay /usr/local/bin/
 sudo install -m 644 relay/voxel-relay.service /etc/systemd/system/
 sudo systemctl enable --now voxel-relay
+sudo install -m 644 relay/nginx.conf /etc/nginx/sites-available/voxel
+sudo ln -s ../sites-available/voxel /etc/nginx/sites-enabled/voxel
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ## The map
