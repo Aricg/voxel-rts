@@ -8,7 +8,9 @@ ExecStart=/usr/local/bin/voxel-relay
 Restart=always
 RestartSec=2
 DynamicUser=yes
-MemoryMax=512M
+# Leaves room for whatever else runs on a small server.
+MemoryMax=128M
+CPUWeight=50
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
