@@ -3,6 +3,8 @@
 Paint paths, homes, storage, fields and walls on a voxel landscape, and a crowd of two-voxel-tall villagers builds
 the town to match, while a rival town grows on the other side of the lake. Written in Rust with [Bevy](https://bevy.org).
 
+![A walled town in autumn, with soldiers on the walls, homes with thatched and tiled roofs, and a field outside](docs/town.png)
+
 ## Run it
 
 You need Rust 1.97.1 or newer (`rustup update stable`). On a Mac you also need the Xcode command
