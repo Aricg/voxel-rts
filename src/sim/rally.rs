@@ -5,9 +5,9 @@ use bevy::math::IVec2;
 use bevy::platform::collections::HashSet;
 
 use super::plan::{Cell, Tool, stamp};
-use super::villager::Activity;
+use super::villager::{Activity, has_room};
 use super::world::{WalkKind, in_map};
-use super::{SIZE, STEP, Settlement, TeamId, Villager};
+use super::{ONE_SPACE, SIZE, STEP, Settlement, TeamId, Villager};
 
 const SECONDS_BETWEEN_ROLL_CALLS: f32 = 0.5;
 /// How far soldiers go from their place in the line to meet an enemy, in cells.
@@ -26,6 +26,27 @@ pub struct Spot {
 
 fn within(a: IVec2, b: IVec2, cells: i32) -> bool {
     (a - b).abs().max_element() <= cells
+}
+
+/// The most places in the line within one space: those of a line one voxel wide.
+pub const MOST_IN_LINE: usize = ONE_SPACE as usize * 2 + 1;
+
+/// Keeps the first cells with room for one more soldier each, up to a number of them, and adds them
+/// to the places that are taken.
+pub(super) fn keep_apart(cells: &mut Vec<IVec2>, taken: &mut Vec<IVec2>, most: usize) {
+    let mut left = most;
+    cells.retain(|c| {
+        // Nor may the places around it get too many neighbours.
+        let around = taken.iter().filter(|q| within(**q, *c, ONE_SPACE));
+        let neighbours = |q: &IVec2| taken.iter().filter(|o| within(**o, *q, ONE_SPACE)).count();
+        let fits =
+            left > 0 && has_room(taken, *c) && around.clone().all(|q| neighbours(q) < MOST_IN_LINE);
+        if fits {
+            taken.push(*c);
+            left -= 1;
+        }
+        fits
+    });
 }
 
 impl Settlement {
@@ -64,11 +85,13 @@ impl Settlement {
         self.until_roll_call = 0.0;
     }
 
-    /// Leaves the cells that would become red: those nearest the middle, while there are soldiers.
+    /// Leaves the cells that would become red: those nearest the middle, while there are soldiers,
+    /// and never so many together that the soldiers would crowd. A line has room for all of them.
     fn keep_paintable(&self, team: TeamId, cells: &mut Vec<IVec2>, centre: IVec2) {
         cells.retain(|c| self.can_rally(team, *c) && !self.is_rally(team, *c));
         cells.sort_by_key(|c| (*c - centre).length_squared());
-        cells.truncate(self.rally_room(team));
+        let mut red: Vec<IVec2> = self.teams[team].rally.iter().map(|s| s.at).collect();
+        keep_apart(cells, &mut red, self.rally_room(team));
     }
 
     /// The cells under a brush where it would do something, or already has.

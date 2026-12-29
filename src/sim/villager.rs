@@ -176,6 +176,11 @@ impl Villager {
         self.timer = 0.0;
     }
 
+    /// Where they are going, or where they are if they stand still.
+    pub fn heads_for(&self) -> IVec2 {
+        self.route.back().copied().unwrap_or(self.cell())
+    }
+
     pub(super) fn steps_left(&self) -> usize {
         self.route.len()
     }
@@ -456,8 +461,8 @@ impl Settlement {
         self.stroll(i);
     }
 
-    /// The spots a team's people work on or are on the way to. Firefighters and soldiers do not
-    /// count, since they have to crowd together.
+    /// The spots a team's people work on or are on the way to. Firefighters and soldiers keep out
+    /// of each other's way on their own.
     pub fn workplaces(&self, team: TeamId) -> Vec<IVec2> {
         let spot = |v: &Villager| match v.activity {
             Activity::Gather { deposit } => Some(self.world.deposits[deposit].cell),

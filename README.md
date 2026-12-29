@@ -80,6 +80,9 @@ falls short.
   many more people will move in with the food and homes there are now. The first twelve people find
   their own food, and everyone after that needs a little over a season's worth in store.
 
+At most about three people of a town gather, build, farm, fetch water or put out flames in the same spot.
+The others look for room a little further along, and soldiers without a place on a wall spread out too.
+
 When wood or stone runs low, people fetch it before they clear trees and boulders off building sites.
 
 ## How many people the game can take
@@ -161,7 +164,7 @@ Nothing is protected, not even the storage a town began with, so a town can be w
 
 Paint with the red **Rally** brush and your soldiers line up on it, on either side of the front line.
 You have one voxel of paint for each soldier, and the panel shows how much is used. It goes on open
-ground, paths and your own walls, but not on water, in homes or on the other town's walls. Soldiers left
+ground, paths and your own walls, thinned out where a wide brush would pack soldiers together, but not on water, in homes or on the other town's walls. Soldiers left
 over keep to the walls. If a soldier dies the paint stays, and the next one fills the gap.
 
 Those in the line attack anyone from the other town within ten voxels of their place, then return to

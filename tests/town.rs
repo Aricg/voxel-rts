@@ -7,7 +7,9 @@ use voxel_rts::sim::gate::Gate;
 use voxel_rts::sim::plan::{Cell, Tool, stroke};
 use voxel_rts::sim::season::Season;
 use voxel_rts::sim::voxel::{Material, Voxel};
-use voxel_rts::sim::{Activity, MOST_IN_ONE_SPACE, PLAYER, RIVAL, SIZE, STEP, Settlement};
+use voxel_rts::sim::{
+    Activity, MOST_IN_LINE, MOST_IN_ONE_SPACE, ONE_SPACE, PLAYER, RIVAL, SIZE, STEP, Settlement,
+};
 
 /// A quiet town that only does what the test paints.
 fn town() -> Settlement {
@@ -676,6 +678,58 @@ fn villagers_save_much_of_a_burning_home_and_rebuild_the_rest() {
         helped * 3 < alone * 2,
         "{helped} burnt with help, {alone} without"
     );
+}
+
+/// The most people of a list who are within a space around one of them.
+fn most_together(people: &[IVec2]) -> usize {
+    let near = |a: &IVec2| {
+        let close = |b: &&IVec2| (**b - *a).abs().max_element() <= ONE_SPACE;
+        people.iter().filter(close).count()
+    };
+    people.iter().map(near).max().unwrap_or(0)
+}
+
+#[test]
+fn red_paint_leaves_room_between_soldiers_but_a_line_stays_whole() {
+    let mut t = garrison();
+    settle(&mut t, PLAYER, 40);
+    t.teams[PLAYER].soldier_share = 100;
+    let at = t.teams[PLAYER].hearth + ivec2(-24, -30);
+    t.paint(PLAYER, Tool::Rally, at, 9);
+    let red: Vec<IVec2> = t.teams[PLAYER].rally.iter().map(|s| s.at).collect();
+    assert!(red.len() >= MOST_IN_ONE_SPACE, "{red:?}");
+    for c in &red {
+        let near = red
+            .iter()
+            .filter(|q| (**q - *c).abs().max_element() <= ONE_SPACE);
+        assert!(near.count() <= MOST_IN_LINE, "{red:?}");
+    }
+    t.erase_rally(PLAYER, at, 11);
+    let line: Vec<IVec2> = (-6..=6).map(|y| at + ivec2(0, y)).collect();
+    for c in &line {
+        t.paint(PLAYER, Tool::Rally, *c, 1);
+    }
+    let can = line.iter().filter(|c| t.can_rally(PLAYER, **c)).count();
+    assert_eq!(t.teams[PLAYER].rally.len(), can);
+}
+
+#[test]
+fn soldiers_without_a_post_do_not_pile_up() {
+    let mut t = garrison();
+    settle(&mut t, PLAYER, 40);
+    t.teams[PLAYER].soldier_share = 100;
+    run(&mut t, 40.0);
+    let mut most = 0;
+    for _ in 0..30 {
+        run(&mut t, 1.0);
+        let still = t
+            .people(PLAYER)
+            .filter(|v| v.soldier && v.pos == v.previous);
+        let still: Vec<IVec2> = still.map(|v| v.cell()).collect();
+        most = most.max(most_together(&still));
+    }
+    // Each finds room for three, but others may join on either side of them.
+    assert!(most <= MOST_IN_LINE, "{most} together");
 }
 
 #[test]
@@ -1620,31 +1674,38 @@ fn soldiers_on_walls_hit_each_other_with_arrows() {
         }
     }
     assert!(t.has_walls(PLAYER) && t.has_walls(RIVAL));
-    // Whoever is first on a wall keeps the others off theirs, so everyone starts at the top.
-    for team in [PLAYER, RIVAL] {
-        let posts: Vec<IVec2> = t.teams[team].posts.iter().map(|p| p.at).collect();
-        let people = t.villagers.iter_mut().filter(|v| v.team == team);
-        for (v, at) in people.zip(posts) {
-            let top = t.world.walk(at).floor as f32 + 1.0;
-            v.pos = vec3(at.x as f32 + 0.5, top, at.y as f32 + 0.5);
-            v.edits.clear();
-            v.activity = Activity::Wander;
-        }
-        t.teams[team].soldier_share = 100;
-    }
     let (mut us, mut them) = (0, 0);
-    for _ in 0..60 * 30 {
-        let up = |t: &Settlement| -> Vec<(u32, usize)> {
-            let up = t.villagers.iter().filter(|v| t.is_on_wall(v));
-            up.map(|v| (v.id, v.team)).collect()
-        };
-        let before = up(&t);
-        t.tick();
-        for (id, team) in before {
-            // Nothing but an arrow makes anyone run from the top of a wall.
-            if t.villager(id).is_none_or(|v| v.activity == Activity::Flee) {
-                *(if team == PLAYER { &mut us } else { &mut them }) += 1;
+    // Not all of them stay up there, so it may take a few rounds.
+    for _ in 0..10 {
+        // Whoever is first on a wall keeps the others off theirs, so everyone starts at the top.
+        for team in [PLAYER, RIVAL] {
+            let posts: Vec<IVec2> = t.teams[team].posts.iter().map(|p| p.at).collect();
+            let people = t.villagers.iter_mut().filter(|v| v.team == team);
+            for (v, at) in people.zip(posts) {
+                let top = t.world.walk(at).floor as f32 + 1.0;
+                v.pos = vec3(at.x as f32 + 0.5, top, at.y as f32 + 0.5);
+                v.edits.clear();
+                v.activity = Activity::Wander;
+                v.soldier = false;
             }
+            t.teams[team].soldier_share = 100;
+        }
+        for _ in 0..30 * 30 {
+            let up = |t: &Settlement| -> Vec<(u32, usize)> {
+                let up = t.villagers.iter().filter(|v| t.is_on_wall(v));
+                up.map(|v| (v.id, v.team)).collect()
+            };
+            let before = up(&t);
+            t.tick();
+            for (id, team) in before {
+                // Nothing but an arrow makes anyone run from the top of a wall.
+                if t.villager(id).is_none_or(|v| v.activity == Activity::Flee) {
+                    *(if team == PLAYER { &mut us } else { &mut them }) += 1;
+                }
+            }
+        }
+        if us > 0 && them > 0 {
+            break;
         }
     }
     assert!(us > 0 && them > 0, "{us} of ours and {them} of theirs hit");

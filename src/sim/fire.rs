@@ -12,7 +12,7 @@ use super::blueprint::{Phase, SIDES, cell_of};
 use super::plan::{Cell, stamp};
 use super::rng::Rng;
 use super::season::Season;
-use super::villager::Activity;
+use super::villager::{Activity, has_room};
 use super::voxel::{Material, Voxel};
 use super::world::{SIZE, World, in_map};
 use super::{PLAYER, STEP, Settlement, TeamId, all_cells};
@@ -33,6 +33,9 @@ const TOO_CLOSE: i32 = 8;
 /// A bucket reaches flames this far from where it lands.
 const SPLASH: i32 = 1;
 const THROW: i32 = 3;
+/// Firefighters take up room at the water or the flames once they are this few steps away. Those
+/// further off do not, since the others will be gone by the time they arrive.
+const CLOSE: usize = 6;
 /// A fire goes unnoticed until it has burnt this long or grown this large.
 const NOTICED_AFTER: f32 = 6.0;
 const NOTICED_AT: usize = 30;
@@ -549,7 +552,11 @@ impl Settlement {
         cells.retain(|c| !soldier || !self.plan.front.is_off_limits(team, *c));
         cells.sort_by_key(|c| (c.y, c.x));
         cells.dedup();
-        cells.retain(|c| self.can_reach(i, *c, THROW));
+        let close = self.people(team).filter(|v| {
+            v.id != self.villagers[i].id && v.activity == Activity::Douse && v.steps_left() <= CLOSE
+        });
+        let close: Vec<IVec2> = close.map(|v| v.target).collect();
+        cells.retain(|c| has_room(&close, *c) && self.can_reach(i, *c, THROW));
         cells.into_iter().min_by_key(|c| {
             let covered = others
                 .iter()
@@ -573,11 +580,11 @@ impl Settlement {
         let Some(target) = self.pick_flame(i) else {
             return false;
         };
-        self.fetch_water(i, target);
-        true
+        self.fetch_water(i, target)
     }
 
-    fn fetch_water(&mut self, i: usize, target: IVec2) {
+    /// Sets off for the best water with room beside it. Returns false if there is none.
+    fn fetch_water(&mut self, i: usize, target: IVec2) -> bool {
         let me = self.villagers[i].cell();
         let team = self.villagers[i].team;
         let soldier = self.villagers[i].soldier;
@@ -591,17 +598,31 @@ impl Settlement {
         let there_and_back = |c: &IVec2| {
             (*c - me).as_vec2().length() as i32 + (*c - target).as_vec2().length() as i32
         };
-        let source = wells
+        let queues = self
+            .people(team)
+            .filter(|v| v.activity == Activity::Draw && v.steps_left() <= CLOSE);
+        let queues: Vec<IVec2> = queues.map(|v| v.water).collect();
+        let mut sources = wells
             .chain(self.fires.shore.iter().copied())
             .filter(|c| !soldier || !self.plan.front.is_off_limits(team, *c))
             .filter(|c| self.can_reach(i, *c, 2))
-            .min_by_key(there_and_back)
-            .unwrap_or(self.teams[team].hearth);
+            .peekable();
+        let source = if sources.peek().is_some() {
+            sources
+                .filter(|c| has_room(&queues, *c))
+                .min_by_key(there_and_back)
+        } else {
+            Some(self.teams[team].hearth).filter(|c| has_room(&queues, *c))
+        };
+        let Some(source) = source else {
+            return false;
+        };
         let v = &mut self.villagers[i];
         v.target = target;
         v.water = source;
         v.activity = Activity::Draw;
         self.send(i, source, 2);
+        true
     }
 
     /// Fills a bucket.
@@ -641,9 +662,9 @@ impl Settlement {
         self.fires.flames.retain(|k, _| !hit(k));
         self.look_out();
         self.villagers[i].bucket = false;
-        match self.pick_flame(i) {
-            Some(next) => self.fetch_water(i, next),
-            None => self.villagers[i].drop_everything(),
+        let next = self.pick_flame(i);
+        if !next.is_some_and(|next| self.fetch_water(i, next)) {
+            self.villagers[i].drop_everything();
         }
     }
 }

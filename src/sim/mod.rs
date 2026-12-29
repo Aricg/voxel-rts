@@ -39,6 +39,7 @@ use farm::Fields;
 use fire::Fires;
 use gate::Gate;
 use plan::{Cell, Plan, Tool};
+pub use rally::MOST_IN_LINE;
 use rally::Spot;
 use rival::Brain;
 use rng::Rng;

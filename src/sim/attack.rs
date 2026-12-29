@@ -7,6 +7,7 @@ use bevy::platform::collections::HashSet;
 
 use super::blueprint::SiteKind;
 use super::plan::{Tool, stamp};
+use super::rally::keep_apart;
 use super::rival::SOLDIERS;
 use super::villager::Activity;
 use super::voxel::Voxel;
@@ -313,7 +314,8 @@ impl Settlement {
             let cell = |c: IVec2| (c.y, c.x);
             a.0.total_cmp(&b.0).then(cell(a.1).cmp(&cell(b.1)))
         });
-        spots.truncate(size);
-        spots.into_iter().map(|(_, c)| c).collect()
+        let mut places: Vec<IVec2> = spots.into_iter().map(|(_, c)| c).collect();
+        keep_apart(&mut places, &mut Vec::new(), size);
+        places
     }
 }

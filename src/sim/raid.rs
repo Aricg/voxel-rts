@@ -8,7 +8,7 @@ use bevy::platform::collections::HashMap;
 
 use super::blueprint::SiteKind;
 use super::plan::Cell;
-use super::villager::Activity;
+use super::villager::{Activity, has_room};
 use super::voxel::Voxel;
 use super::world::{WalkKind, in_map};
 use super::{Settlement, TeamId, Villager};
@@ -263,6 +263,7 @@ impl Settlement {
         // From further away a few steps make no difference, so not every cell is looked at.
         let step = 1 + near / 16;
         let steps = near / step;
+        let stations = self.stations(i);
         let offsets =
             (-steps..=steps).flat_map(|z| (-steps..=steps).map(move |x| IVec2::new(x, z)));
         let spots = offsets.map(|o| at + o * step).filter(|c| {
@@ -270,6 +271,7 @@ impl Settlement {
                 && in_map(*c)
                 && self.world.walk(*c).kind != WalkKind::Obstacle
                 && !self.plan.front.is_off_limits(team, *c)
+                && has_room(&stations, *c)
                 && self.can_reach(i, *c, 0)
         });
         let spot = spots.min_by_key(|c| ((*c - me).length_squared(), c.y, c.x));

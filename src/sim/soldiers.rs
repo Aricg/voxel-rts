@@ -6,7 +6,7 @@ use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
 use super::plan::{Cell, stamp, stroke};
-use super::villager::Activity;
+use super::villager::{Activity, has_room};
 use super::world::WalkKind;
 use super::{STEP, Settlement, TeamId};
 
@@ -22,6 +22,8 @@ const WORTH_MOVING: f32 = 6.0;
 const ACROSS: f32 = -WORTH_MOVING * 2.0;
 /// How far from a post to look for the ground below the wall.
 const FURTHEST_FOOT: i32 = 8;
+/// How far from where they are meant to be soldiers without a post look for room to stand.
+const SPREADS_OVER: i32 = 10;
 const SECONDS_BETWEEN_INSPECTIONS: f32 = 1.0;
 
 /// A place for one soldier on top of a wall.
@@ -215,10 +217,41 @@ impl Settlement {
         near.sort_by_key(|c| ((*c - at).length_squared(), c.y, c.x));
         near.into_iter().find(|c| {
             !matches!(self.plan.get(*c), Cell::Wall | Cell::Gate)
+                && self.world.wall_owner(*c).is_none()
                 && self.world.walk(*c).kind != WalkKind::Obstacle
                 && (across || !self.plan.front.is_off_limits(team, *c))
                 && self.can_climb(stroke(*c, at))
         })
+    }
+
+    /// Where the other soldiers of someone's team stand or are about to.
+    pub(super) fn stations(&self, i: usize) -> Vec<IVec2> {
+        let me = &self.villagers[i];
+        let others = self.people(me.team).filter(|v| v.soldier && v.id != me.id);
+        others.map(|v| v.heads_for()).collect()
+    }
+
+    /// The nearest open ground to a cell where a soldier has room to stand, or the cell itself if
+    /// there is none. If the cell is at the foot of a wall, they stay behind that.
+    fn station_near(&self, i: usize, c: IVec2, wall: Option<IVec2>) -> IVec2 {
+        let team = self.villagers[i].team;
+        let stations = self.stations(i);
+        let mut near = stamp(c, SPREADS_OVER * 2 + 1);
+        near.sort_by_key(|q| ((*q - c).length_squared(), q.y, q.x));
+        let free = near.into_iter().find(|q| {
+            has_room(&stations, *q)
+                && self.plan.get(*q) != Cell::Home
+                && wall.is_none_or(|w| (*q - w).dot(c - w) > 0)
+                && !stroke(c, *q).any(|s| {
+                    // Towers stick out from what is painted.
+                    matches!(self.plan.get(s), Cell::Wall | Cell::Gate)
+                        || self.world.wall_owner(s).is_some()
+                })
+                && self.world.walk(*q).kind != WalkKind::Obstacle
+                && !self.plan.front.is_off_limits(team, *q)
+                && self.can_reach(i, *q, 0)
+        });
+        free.unwrap_or(c)
     }
 
     /// Stands on a wall across the front line, or on the nearest to it with room. If every wall is
@@ -263,13 +296,16 @@ impl Settlement {
             // Nobody hangs about below a wall among the enemy.
             let refuge = self.refuge(i);
             self.villagers[i].stand_guard(refuge, pause);
-            if (refuge - me).abs().max_element() > FURTHEST_FOOT {
-                self.send(i, refuge, 2);
+            if (refuge - me).abs().max_element() > SPREADS_OVER || !has_room(&self.stations(i), me)
+            {
+                let spot = self.station_near(i, refuge, None);
+                self.send(i, spot, 0);
             }
             return;
         }
         let beat = beats[self.rng.range(0, beats.len() as i32 - 1) as usize];
         self.villagers[i].stand_guard(beat.watch, pause);
-        self.send(i, beat.foot, 1);
+        let spot = self.station_near(i, beat.foot, Some(beat.at));
+        self.send(i, spot, 0);
     }
 }
