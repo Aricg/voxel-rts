@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use super::maps::{HashMap, HashSet};
 use bevy::math::{IVec2, IVec3, Vec2, ivec2, ivec3};
-use bevy::platform::collections::{HashMap, HashSet};
 
 use super::blueprint::{Phase, SIDES, cell_of};
 use super::plan::{Cell, stamp};
@@ -15,7 +15,7 @@ use super::season::Season;
 use super::villager::{Activity, has_room};
 use super::voxel::{Material, Voxel};
 use super::world::{SIZE, World, in_map};
-use super::{PLAYER, STEP, Settlement, TeamId, all_cells};
+use super::{STEP, Settlement, TeamId, all_cells};
 
 /// Fire moves in beats, which spares the renderer.
 const BEAT: f32 = 0.25;
@@ -185,7 +185,7 @@ impl Settlement {
             if let Some(p) = self.top_of(c, SIZE.y - 1, 0)
                 && (self.tinder_at(p) > 0.0 || self.world.get(p) == Voxel::Grass)
             {
-                self.fires.wet.remove(&c);
+                self.fires.wet.swap_remove(&c);
                 self.light(p);
             }
         }
@@ -373,7 +373,7 @@ impl Settlement {
             }
             if self.tinder_at(p) > 0.0 && self.fires.len() < MOST_FLAMES {
                 // Even wet wood comes down.
-                self.fires.wet.remove(&cell_of(p));
+                self.fires.wet.swap_remove(&cell_of(p));
                 self.light(p);
             } else {
                 self.world.set(p, Voxel::Air);
@@ -410,12 +410,12 @@ impl Settlement {
             })
             .collect();
         for p in &held {
-            loose.remove(p);
+            loose.swap_remove(p);
         }
         while let Some(p) = held.pop() {
             for i in 0..27 {
                 let q = p + ivec3(i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1);
-                if loose.remove(&q) {
+                if loose.swap_remove(&q) {
                     held.push(q);
                 }
             }
@@ -480,9 +480,9 @@ impl Settlement {
         }
     }
 
-    /// What to tell the player about a fire, if there is one.
-    pub fn fire_report(&self) -> Option<String> {
-        let rivals = (0..self.teams.len()).any(|t| t != PLAYER && self.fires.is_alarm(t));
+    /// What to tell the leader of a town about a fire, if there is one.
+    pub fn fire_report(&self, team: TeamId) -> Option<String> {
+        let rivals = (0..self.teams.len()).any(|t| t != team && self.fires.is_alarm(t));
         if self.fires.is_empty() {
             return None;
         }
@@ -490,8 +490,8 @@ impl Settlement {
             Some((news, at)) if self.elapsed - at < 40.0 => format!("{news}. "),
             _ => String::new(),
         };
-        let crew = self.crew(PLAYER);
-        Some(if self.fires.is_alarm(PLAYER) {
+        let crew = self.crew(team);
+        Some(if self.fires.is_alarm(team) {
             format!("Fire! {cause}{crew} people fighting it")
         } else if rivals {
             format!("{cause}The rival town is fighting a fire")

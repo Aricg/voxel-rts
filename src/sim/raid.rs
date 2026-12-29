@@ -3,8 +3,8 @@
 //! there if they can, and otherwise two of them walk up to it. With any aggression at all, soldiers
 //! also shoot at every building in range of where they stand.
 
+use super::maps::HashMap;
 use bevy::math::{IVec2, IVec3, Vec3Swizzles};
-use bevy::platform::collections::HashMap;
 
 use super::blueprint::SiteKind;
 use super::plan::Cell;

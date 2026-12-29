@@ -1,8 +1,8 @@
 //! Soldiers: how many a town keeps, who serves, and which walls they stand on. What they do to
 //! intruders is in `combat`, `arrows` and `raid`.
 
+use super::maps::HashSet;
 use bevy::math::IVec2;
-use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
 use super::plan::{Cell, stamp, stroke};

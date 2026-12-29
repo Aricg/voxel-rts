@@ -5,6 +5,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
 use super::{Effort, Town};
+use crate::online::{ROOM, Session};
 use crate::sim::plan::{Tool, stroke};
 use crate::sim::{MAX_VILLAGERS, PLAYER, STEP, Settlement};
 
@@ -12,6 +13,8 @@ const HELP: &str = "\
 Usage: voxel-rts [options]
 
   --seed <number>       World to generate (default 7)
+  --join <host[:port]>  Play against another person, over the server at this address
+  --room <name>         Meet them in this room on the server (default main)
   --solo                Play without a rival town
   --demo                Start with a small village already painted
   --skip <seconds>      Let the town run this long before the window opens
@@ -29,6 +32,8 @@ Usage: voxel-rts [options]
 #[derive(Resource, Debug, Default)]
 pub struct Options {
     seed: Option<u64>,
+    join: Option<String>,
+    room: Option<String>,
     solo: bool,
     demo: bool,
     skip: f32,
@@ -61,6 +66,8 @@ impl Options {
                             .map_err(|_| format!("{s} is not a seed\n\n{HELP}"))?,
                     );
                 }
+                "--join" => out.join = Some(value()?),
+                "--room" => out.room = Some(value()?),
                 "--solo" => out.solo = true,
                 "--demo" => out.demo = true,
                 "--skip" => out.skip = number(value()?)?,
@@ -78,6 +85,13 @@ impl Options {
             }
         }
         Ok(out)
+    }
+
+    /// Takes a seat in a multiplayer game, if one was asked for. The other options for how a game
+    /// starts do not apply to it.
+    pub fn join(&self) -> Option<Result<(Session, u64), String>> {
+        let address = self.join.as_ref()?;
+        Some(Session::join(address, self.room.as_deref().unwrap_or(ROOM)))
     }
 
     /// Generates the world and plays any requested lead-in.

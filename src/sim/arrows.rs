@@ -1,8 +1,8 @@
 //! Arrows: soldiers on a wall, and with any aggression those on the ground too, shoot at anyone from
 //! another town in range. Burning ones are for buildings, picked in `raid`.
 
+use super::maps::HashSet;
 use bevy::math::{IVec2, IVec3, Vec3};
-use bevy::platform::collections::HashSet;
 
 use super::blueprint::cell_of;
 use super::raid::Target;

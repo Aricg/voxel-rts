@@ -17,7 +17,8 @@ cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
-cargo test                      # building rules and villagers, without a window
+cargo run -- --join my.server   # against another person, see below
+cargo test --workspace          # building rules, villagers and multiplayer, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 cargo run --example war         # how the rival's attacks go, as numbers
 ```
@@ -43,6 +44,49 @@ The first build compiles the engine and takes several minutes. Later builds take
 | Space, F | Pause, change speed |
 | G | Turn the town's own growth on or off. It starts off, so only what you paint gets built |
 | H | Turn accidental fires on or off |
+
+## Playing against another person
+
+Both of you join the same room on a server. The first to come leads the blue town and the second the
+red one, and the game starts once both are there.
+
+```sh
+cargo run --release -- --join my.server --room teapot
+```
+
+Without `--room` you meet in the room `main`. Anyone who knows the address and the room can take a free
+seat, so pick a name that others will not guess. Nothing is encrypted.
+
+It plays like the game against the computer, with these differences:
+
+- Pause and speed count for both of you, and so do **Max people** and accidental fires.
+- What you paint shows up a moment later, once the server has passed it on.
+- If somebody's connection breaks or their computer cannot keep up, the game waits for them.
+  Whoever closed the game can join the same room again within an hour and carry on.
+- **New game** starts a new map for both.
+
+Both of you need the same version of the source code and of Rust. Each computer works out the whole game
+by itself from what the two of you do, and the server refuses versions that would not agree. If they
+ever disagree anyway, it says "Out of sync".
+
+### The server
+
+It only passes messages on and knows nothing about the game, so the smallest server will do. It is a
+package of its own that needs nothing but Rust, and compiles in seconds:
+
+```sh
+cargo build --release -p voxel-relay
+target/release/voxel-relay            # listens on port 7878
+target/release/voxel-relay [::]:9000  # or on another address
+```
+
+To keep it running on Linux with systemd, open TCP port 7878 in the firewall and then:
+
+```sh
+sudo install target/release/voxel-relay /usr/local/bin/
+sudo install -m 644 relay/voxel-relay.service /etc/systemd/system/
+sudo systemctl enable --now voxel-relay
+```
 
 ## The map
 
@@ -295,6 +339,13 @@ Some summers lightning strikes a tree, and in autumn or winter a chimney may set
 | `src/sim/rival.rs` | The rules the computer paints by |
 | `src/sim/attack.rs` | When and where the computer attacks |
 | `src/game/ending.rs` | The message when a town has fallen, and starting over |
+| `src/sim/order.rs` | What a person can tell a town to do |
+| `src/online.rs` | One player's side of a multiplayer game |
+| `relay/` | The server for multiplayer games |
 | `src/game/` | Window, camera, brush, meshes and toolbar |
 
 `src/sim` does not use the window or renderer, so new rules can be tested in `tests/town.rs`.
+
+Multiplayer relies on every computer working out exactly the same game. In `src/sim`, use the maps from
+`maps.rs`, take randomness only from the town's own `Rng`, and stay away from sines, powers and the
+like, which differ between systems.

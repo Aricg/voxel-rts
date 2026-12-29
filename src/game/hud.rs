@@ -11,9 +11,9 @@ use bevy::ui_widgets::{
 use super::brush::Brush;
 use super::ending::Card;
 use super::overlay::colour;
-use super::{Clock, Effort, Town};
+use super::{Clock, Effort, Me, Online, Orders, Town};
 use crate::sim::plan::Tool;
-use crate::sim::{MAX_VILLAGERS, PLAYER, RIVAL, Settlement, Stock, TeamId};
+use crate::sim::{MAX_VILLAGERS, Order, PLAYER, Settlement, Stock, TeamId};
 
 pub const PANEL: Color = Color::srgba(0.10, 0.12, 0.15, 0.82);
 pub const BUTTON: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
@@ -60,6 +60,10 @@ const SUPPLIES: [(Supply, &str); 5] = [
 
 #[derive(Component)]
 struct Settings;
+
+/// Says why a multiplayer game stands still.
+#[derive(Component)]
+struct Notice;
 
 /// Size of the job slider and its handle in pixels.
 const SLIDER: f32 = 200.0;
@@ -126,6 +130,7 @@ pub fn plugin(app: &mut App) {
             show_attacks,
             show_cap,
             show_strain,
+            show_notice,
         ),
     );
 }
@@ -155,7 +160,7 @@ pub fn panel(node: Node) -> impl Bundle {
     )
 }
 
-fn setup(mut commands: Commands) {
+fn setup(mut commands: Commands, online: Res<Online>) {
     commands
         .spawn(panel(Node {
             top: px(14),
@@ -181,7 +186,10 @@ fn setup(mut commands: Commands) {
             };
             p.spawn(row()).with_children(job_slider);
             p.spawn(row()).with_children(aggression_slider);
-            p.spawn(row()).with_children(attack_slider);
+            // Nobody is led by the computer in a multiplayer game.
+            if online.0.is_none() {
+                p.spawn(row()).with_children(attack_slider);
+            }
             p.spawn(row()).with_children(cap_slider);
             p.spawn((
                 Strain,
@@ -205,6 +213,32 @@ fn setup(mut commands: Commands) {
             13.0,
             QUIET,
         ));
+
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(90),
+                width: percent(100),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Notice,
+                label("", 20.0, SHORT),
+                Node {
+                    padding: UiRect::axes(px(18), px(10)),
+                    border_radius: BorderRadius::all(px(10)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(PANEL),
+                Pickable::IGNORE,
+            ));
+        });
 
     commands
         .spawn(Node {
@@ -285,9 +319,9 @@ fn job_slider(row: &mut ChildSpawnerCommands) {
     };
     row.spawn((Job::Worker, label("", 14.0, TEXT), left));
     slider(row, JobDial, SliderRange::new(0.0, 100.0), SHARE_STEP)
-        .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+        .observe(|change: On<ValueChange<f32>>, mut orders: ResMut<Orders>| {
             let share = (change.value / SHARE_STEP).round() * SHARE_STEP;
-            town.0.teams[PLAYER].soldier_share = share as u32;
+            orders.0.push(Order::Soldiers(share as u32));
         })
         .with_child(thumb(JobDial));
     row.spawn((Job::Soldier, label("", 14.0, TEXT)));
@@ -306,9 +340,9 @@ fn aggression_slider(row: &mut ChildSpawnerCommands) {
         SliderRange::new(0.0, MOST_AGGRESSION),
         AGGRESSION_STEP,
     )
-    .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+    .observe(|change: On<ValueChange<f32>>, mut orders: ResMut<Orders>| {
         let voxels = (change.value / AGGRESSION_STEP).round() * AGGRESSION_STEP;
-        town.0.teams[PLAYER].aggression = voxels as u32;
+        orders.0.push(Order::Aggression(voxels as u32));
     })
     .with_child(thumb(AggressionDial));
     row.spawn((AggressionLabel, label("", 14.0, TEXT)));
@@ -322,9 +356,9 @@ fn attack_slider(row: &mut ChildSpawnerCommands) {
     };
     row.spawn((label("Rival raids", 14.0, TEXT), left));
     slider(row, AttackDial, SliderRange::new(0.0, 100.0), ATTACK_STEP)
-        .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+        .observe(|change: On<ValueChange<f32>>, mut orders: ResMut<Orders>| {
             let percent = (change.value / ATTACK_STEP).round() * ATTACK_STEP;
-            town.0.attacks = percent as u32;
+            orders.0.push(Order::Attacks(percent as u32));
         })
         .with_child(thumb(AttackDial));
     row.spawn((AttackLabel, label("", 14.0, TEXT)));
@@ -344,10 +378,12 @@ fn cap_slider(row: &mut ChildSpawnerCommands) {
         SliderRange::new(least, MOST_PEOPLE),
         PEOPLE_STEP,
     )
-    .observe(|change: On<ValueChange<f32>>, mut town: ResMut<Town>| {
+    .observe(|change: On<ValueChange<f32>>, mut orders: ResMut<Orders>| {
         let least = MAX_VILLAGERS as f32;
         let steps = ((change.value - least) / PEOPLE_STEP).round();
-        town.0.villager_cap = (least + steps * PEOPLE_STEP) as usize;
+        orders
+            .0
+            .push(Order::Cap((least + steps * PEOPLE_STEP) as u32));
     })
     .with_child(thumb(CapDial));
     row.spawn((CapLabel, label("", 14.0, TEXT)));
@@ -408,7 +444,10 @@ fn shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     mut brush: ResMut<Brush>,
     mut clock: ResMut<Clock>,
-    mut town: ResMut<Town>,
+    mut orders: ResMut<Orders>,
+    town: Res<Town>,
+    me: Res<Me>,
+    online: Res<Online>,
     card: Query<(), With<Card>>,
 ) {
     for (tool, _, key) in TOOLS {
@@ -424,21 +463,28 @@ fn shortcuts(
     }
     // The message at the end of the game holds everything still until it is closed.
     if keys.just_pressed(KeyCode::Space) && card.is_empty() {
-        clock.paused = !clock.paused;
+        match &online.0 {
+            Some(session) => session.pause(!session.state.paused),
+            None => clock.paused = !clock.paused,
+        }
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        clock.speed = match clock.speed {
+        let speed = match clock.speed {
             1 => 2,
             2 => 5,
             _ => 1,
         };
+        match &online.0 {
+            Some(session) => session.set_speed(speed),
+            None => clock.speed = speed,
+        }
     }
     if keys.just_pressed(KeyCode::KeyG) {
-        let team = &mut town.0.teams[PLAYER];
-        team.growing = !team.growing;
+        let growing = town.0.teams[me.0].growing;
+        orders.0.push(Order::Growing(!growing));
     }
     if keys.just_pressed(KeyCode::KeyH) {
-        town.0.fires.accidents = !town.0.fires.accidents;
+        orders.0.push(Order::Accidents(!town.0.fires.accidents));
     }
 }
 
@@ -471,12 +517,13 @@ fn highlight(
 fn show_jobs(
     mut commands: Commands,
     town: Res<Town>,
+    me: Res<Me>,
     slider: Single<(Entity, &SliderValue, Has<InteractionDisabled>), With<JobDial>>,
     thumb: Single<(&mut Node, &mut BackgroundColor), (With<SliderThumb>, With<JobDial>)>,
     mut counts: Query<(&Job, &mut Text, &mut TextColor)>,
 ) {
-    let share = town.0.teams[PLAYER].soldier_share;
-    let ready = town.0.has_walls(PLAYER);
+    let share = town.0.teams[me.0].soldier_share;
+    let ready = town.0.has_walls(me.0);
     let (slider, value, disabled) = *slider;
     if ready && disabled {
         commands.entity(slider).remove::<InteractionDisabled>();
@@ -493,10 +540,10 @@ fn show_jobs(
     if thumb.left != left {
         thumb.left = left;
     }
-    let soldiers = town.0.soldiers_wanted(PLAYER);
+    let soldiers = town.0.soldiers_wanted(me.0);
     for (job, mut text, mut ink) in &mut counts {
         let line = match job {
-            Job::Worker => format!("{} workers", town.0.population(PLAYER) - soldiers),
+            Job::Worker => format!("{} workers", town.0.population(me.0) - soldiers),
             Job::Soldier if !ready => "soldiers need a finished wall".into(),
             Job::Soldier => format!("{soldiers} soldiers ({share}%)"),
         };
@@ -508,11 +555,12 @@ fn show_jobs(
 fn show_aggression(
     mut commands: Commands,
     town: Res<Town>,
+    me: Res<Me>,
     slider: Single<(Entity, &SliderValue), With<AggressionDial>>,
     mut thumb: Single<&mut Node, (With<SliderThumb>, With<AggressionDial>)>,
     mut text: Single<&mut Text, With<AggressionLabel>>,
 ) {
-    let voxels = town.0.teams[PLAYER].aggression as f32;
+    let voxels = town.0.teams[me.0].aggression as f32;
     let (slider, value) = *slider;
     if value.0 != voxels {
         commands.entity(slider).insert(SliderValue(voxels));
@@ -614,36 +662,40 @@ fn summary(t: &Settlement, team: TeamId) -> String {
 
 /// What the player's town has of something out of what it needs, and the colour that says whether
 /// that is too little.
-fn supply_state(t: &Settlement, need: Stock, supply: Supply) -> (String, Color) {
-    let stock = t.teams[PLAYER].stock;
+fn supply_state(t: &Settlement, me: TeamId, need: Stock, supply: Supply) -> (String, Color) {
+    let stock = t.teams[me].stock;
     let pair = |have: u32, need: u32| (format!("{have}/{need}"), have < need);
     let (line, short) = match supply {
         Supply::Villagers => {
-            let people = t.population(PLAYER);
+            let people = t.population(me);
             let ink = if people >= t.villager_cap { FULL } else { TEXT };
             return (people.to_string(), ink);
         }
-        Supply::Housing => (format!("/{}", t.beds(PLAYER)), false),
+        Supply::Housing => (format!("/{}", t.beds(me)), false),
         Supply::Working => {
-            let (workers, idle) = (t.workers(PLAYER), t.idle(PLAYER));
+            let (workers, idle) = (t.workers(me), t.idle(me));
             // Idle hands only matter while there is something left to build.
-            let stuck = idle > 0 && t.work_left_for(PLAYER) > 0;
+            let stuck = idle > 0 && t.work_left_for(me) > 0;
             (format!("{}/{workers}", workers - idle), stuck)
         }
         Supply::Wood => pair(stock.wood, need.wood),
         Supply::Stone => pair(stock.stone, need.stone),
         Supply::Food => {
             let (line, short) = pair(stock.food, need.food);
-            (format!("{line}  +{}", t.newcomers_expected(PLAYER)), short)
+            (format!("{line}  +{}", t.newcomers_expected(me)), short)
         }
     };
     (line, if short { SHORT } else { TEXT })
 }
 
-fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &mut Text, &mut TextColor)>) {
-    let need = town.0.needed(PLAYER);
+fn show_supplies(
+    town: Res<Town>,
+    me: Res<Me>,
+    mut texts: Query<(&Supply, &mut Text, &mut TextColor)>,
+) {
+    let need = town.0.needed(me.0);
     for (supply, mut text, mut ink) in &mut texts {
-        let (line, colour) = supply_state(&town.0, need, *supply);
+        let (line, colour) = supply_state(&town.0, me.0, need, *supply);
         text.set_if_neq(Text(line));
         ink.set_if_neq(TextColor(colour));
     }
@@ -651,6 +703,8 @@ fn show_supplies(town: Res<Town>, mut texts: Query<(&Supply, &mut Text, &mut Tex
 
 fn show_settings(
     town: Res<Town>,
+    me: Res<Me>,
+    online: Res<Online>,
     clock: Res<Clock>,
     brush: Res<Brush>,
     mut settings: Single<&mut Text, With<Settings>>,
@@ -661,12 +715,12 @@ fn show_settings(
     } else {
         format!("Speed {}x", clock.speed)
     };
-    let growth = if t.teams[PLAYER].growing {
+    let growth = if t.teams[me.0].growing {
         "growth on"
     } else {
         "growth off"
     };
-    let work = match t.work_left_for(PLAYER) {
+    let work = match t.work_left_for(me.0) {
         0 => "nothing left to build".into(),
         n => format!("{n} voxels to build"),
     };
@@ -674,8 +728,8 @@ fn show_settings(
     let mut date = format!("{}, year {}", today.season.name(), today.year);
     if brush.tool == Tool::Farm && !today.is_sowing_time() {
         date += ", fields are sown again in spring";
-    } else if t.teams[PLAYER].harvested > 0 {
-        date += &format!(", {} food harvested", t.teams[PLAYER].harvested);
+    } else if t.teams[me.0].harvested > 0 {
+        date += &format!(", {} food harvested", t.teams[me.0].harvested);
     }
     let accidents = if t.fires.accidents {
         ""
@@ -686,26 +740,58 @@ fn show_settings(
         "{date}\n{speed}, {growth}{accidents}, brush {}, {work}",
         brush.size()
     );
-    let painted = t.teams[PLAYER].rally.len();
+    let painted = t.teams[me.0].rally.len();
     if painted > 0 || brush.tool == Tool::Rally {
-        line += &format!("\nRally {painted}/{}", t.soldiers_wanted(PLAYER));
+        line += &format!("\nRally {painted}/{}", t.soldiers_wanted(me.0));
     }
-    if t.teams.len() > RIVAL {
-        line += &format!("\nRival: {}", summary(t, RIVAL));
-        let attackers = t.attackers(RIVAL);
+    if online.0.is_some() {
+        line += ["\nYou are blue", "\nYou are red"][me.0];
+    }
+    if t.teams.len() > 1 {
+        line += &format!("\nRival: {}", summary(t, me.rival()));
+        let attackers = t.attackers(me.rival());
         if attackers > 0 {
             line += &format!("\nRival attack: {attackers} soldiers");
         }
-        line += &format!("\nYou hold {}% of the land", t.plan.front.share());
-        let (ours, theirs) = (t.teams[PLAYER].lost, t.teams[RIVAL].lost);
+        let blue = t.plan.front.share();
+        let ours = if me.0 == PLAYER { blue } else { 100 - blue };
+        line += &format!("\nYou hold {ours}% of the land");
+        let (ours, theirs) = (t.teams[me.0].lost, t.teams[me.rival()].lost);
         if ours + theirs > 0 {
             line += &format!("\nKilled: {ours} of yours, {theirs} of theirs");
         }
     }
-    if let Some(report) = t.fire_report() {
+    if let Some(report) = t.fire_report(me.0) {
         line += &format!("\n{report}");
     }
     if settings.0 != line {
         settings.0 = line;
+    }
+}
+
+fn show_notice(online: Res<Online>, notice: Single<(&mut Node, &mut Text), With<Notice>>) {
+    let Some(session) = &online.0 else { return };
+    let line = if let Some(why) = &session.refused {
+        why
+    } else if session.lost {
+        "Reconnecting"
+    } else if session.diverged {
+        "Out of sync"
+    } else if session.state.waiting {
+        "Waiting for the other player"
+    } else {
+        ""
+    };
+    let (mut node, mut text) = notice.into_inner();
+    let display = if line.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    if text.0 != line {
+        text.0 = line.into();
     }
 }

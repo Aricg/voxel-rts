@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
 
 use super::hud::{BUTTON, BUTTON_HOVERED, PANEL, QUIET, TEXT, label};
-use super::{Clock, Town};
-use crate::sim::{Ending, PLAYER, RIVAL, Settlement};
+use super::{Clock, Me, Online, Town};
+use crate::sim::{Ending, Settlement};
 
 /// Sent once a new game has taken the place of the old one.
 #[derive(Event)]
@@ -27,12 +27,15 @@ struct Announced(bool);
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Announced>()
+        .add_observer(tidy_up)
         .add_systems(Update, (announce, highlight));
 }
 
 fn announce(
     mut commands: Commands,
     town: Res<Town>,
+    me: Res<Me>,
+    online: Res<Online>,
     mut clock: ResMut<Clock>,
     mut announced: ResMut<Announced>,
 ) {
@@ -40,12 +43,14 @@ fn announce(
         return;
     };
     announced.0 = true;
-    clock.paused = true;
-    show(&mut commands, &town.0, ending);
+    if online.0.is_none() {
+        clock.paused = true;
+    }
+    show(&mut commands, &town.0, &me, ending);
 }
 
-fn show(commands: &mut Commands, town: &Settlement, ending: Ending) {
-    let won = ending.winner == PLAYER;
+fn show(commands: &mut Commands, town: &Settlement, me: &Me, ending: Ending) {
+    let won = ending.winner == me.0;
     let (title, colour, close) = if won {
         ("You won", Color::srgb(0.48, 0.70, 1.0), "Keep playing")
     } else {
@@ -54,8 +59,8 @@ fn show(commands: &mut Commands, town: &Settlement, ending: Ending) {
     let facts = format!(
         "{:.0} minutes\nKilled: {} of yours, {} of theirs",
         ending.at / 60.0,
-        town.teams[PLAYER].lost,
-        town.teams[RIVAL].lost,
+        town.teams[me.0].lost,
+        town.teams[me.rival()].lost,
     );
     commands
         .spawn((
@@ -140,30 +145,45 @@ fn dismiss(
     clock.paused = false;
 }
 
-/// Begins again on a new map. Settings stay as they are, apart from the share of soldiers and
+/// Forgets how the last game ended.
+fn tidy_up(
+    _: On<NewGame>,
+    mut commands: Commands,
+    mut announced: ResMut<Announced>,
+    cards: Query<Entity, With<Card>>,
+) {
+    announced.0 = false;
+    for card in &cards {
+        commands.entity(card).despawn();
+    }
+}
+
+/// Begins again on a new map, once the server says so in a multiplayer game. Settings stay as they are, apart from the share of soldiers and
 /// whether the town grows by itself.
 fn start_over(
     _: On<Activate>,
     mut commands: Commands,
+    me: Res<Me>,
+    online: Res<Online>,
     mut town: ResMut<Town>,
     mut clock: ResMut<Clock>,
-    mut announced: ResMut<Announced>,
-    card: Single<Entity, With<Card>>,
 ) {
+    if let Some(session) = &online.0 {
+        session.new_game();
+        return;
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let mut next = Settlement::with_rival(now.map_or(7, |d| d.as_millis() as u64));
     let old = &town.0;
     next.attacks = old.attacks;
     next.villager_cap = old.villager_cap;
     next.fires.accidents = old.fires.accidents;
-    next.teams[PLAYER].aggression = old.teams[PLAYER].aggression;
+    next.teams[me.0].aggression = old.teams[me.0].aggression;
     town.0 = next;
     *clock = Clock {
         speed: 1,
         paused: false,
         owed: 0.0,
     };
-    announced.0 = false;
-    commands.entity(*card).despawn();
     commands.trigger(NewGame);
 }

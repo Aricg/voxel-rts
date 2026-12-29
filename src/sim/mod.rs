@@ -14,6 +14,8 @@ pub mod fire;
 pub mod front;
 pub mod gate;
 mod growth;
+pub mod maps;
+mod order;
 pub mod plan;
 mod raid;
 mod rally;
@@ -30,7 +32,7 @@ pub mod world;
 use std::collections::VecDeque;
 
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
-use bevy::platform::collections::{HashMap, HashSet};
+use maps::{HashMap, HashSet};
 
 use arrows::Arrow;
 use blueprint::{Blueprint, Phase, SiteKind, cell_of};
@@ -38,6 +40,7 @@ use climb::{Areas, Rings};
 use farm::Fields;
 use fire::Fires;
 use gate::Gate;
+pub use order::{Order, WIDEST};
 use plan::{Cell, Plan, Tool};
 pub use rally::MOST_IN_LINE;
 use rally::Spot;
@@ -65,9 +68,10 @@ const TREE_REGROWS_AFTER: f32 = 150.0;
 
 /// Index into [`Settlement::teams`].
 pub type TeamId = usize;
-/// The team at this keyboard.
+/// The blue team in the west. The person at this keyboard leads it, except when they join a multiplayer
+/// game second.
 pub const PLAYER: TeamId = 0;
-/// The team the computer leads.
+/// The red team in the east. The computer leads it, except in a multiplayer game.
 pub const RIVAL: TeamId = 1;
 
 pub fn all_cells() -> impl Iterator<Item = IVec2> {
@@ -246,11 +250,16 @@ impl Settlement {
         Self::found(seed, &[middle], middle + ivec2(112, 60))
     }
 
-    /// Two towns on either side of a lake, the second one led by the computer.
-    pub fn with_rival(seed: u64) -> Self {
+    /// Two towns on either side of a lake, each led by a person.
+    pub fn versus(seed: u64) -> Self {
         let middle = ivec2(SIZE.x / 2, SIZE.z / 2);
         let out = ivec2(SIZE.x / 4, 0);
-        let mut s = Self::found(seed, &[middle - out, middle + out], middle);
+        Self::found(seed, &[middle - out, middle + out], middle)
+    }
+
+    /// The same, with the second one led by the computer.
+    pub fn with_rival(seed: u64) -> Self {
+        let mut s = Self::versus(seed);
         s.teams[RIVAL].brain = Some(Brain::default());
         s.teams[RIVAL].growing = true;
         s
@@ -329,7 +338,7 @@ impl Settlement {
 
     /// Paints with a team's brush, and says whether the plan changed. The rules catch up on the
     /// next step. Apart from the settings in [`Team`], this is the only way anyone leads a town,
-    /// whether a person or the computer.
+    /// whether a person, through [`Settlement::obey`], or the computer.
     pub fn paint(&mut self, team: TeamId, tool: Tool, centre: IVec2, size: i32) -> bool {
         let mut cells = plan::stamp(centre, size);
         if tool == Tool::Fire {
@@ -641,7 +650,7 @@ impl Settlement {
             }
             return left;
         }
-        if let Some((voxel, cost)) = self.laid.remove(&e.at)
+        if let Some((voxel, cost)) = self.laid.swap_remove(&e.at)
             && voxel == now
             && let Some(m) = voxel.material()
         {
@@ -652,7 +661,7 @@ impl Settlement {
         }
         self.world.set(e.at, e.voxel);
         if e.voxel == self.world.natural(e.at) {
-            self.touched.remove(&e.at);
+            self.touched.swap_remove(&e.at);
         } else {
             self.touched.insert(e.at);
         }

@@ -2,8 +2,8 @@
 //! wall around a whole town can be climbed from the inside. Also where people can still go, with the
 //! other town's gates shut to them.
 
-use bevy::math::{IVec2, Vec2, ivec2};
-use bevy::platform::collections::HashSet;
+use super::maps::HashSet;
+use bevy::math::{IVec2, Vec2, ivec2, vec2};
 
 use super::blueprint::{SIDES, SiteKind};
 use super::plan::{Cell, stamp};
@@ -239,7 +239,13 @@ impl Settlement {
             // As wide as it is long.
             return away;
         }
-        let along = Vec2::from_angle(0.5 * (2.0 * xy).atan2(xx - yy));
+        // Half the angle of `(xx - yy, 2 xy)`, without sines, which differ from one computer to the next.
+        let along = if xx > yy {
+            vec2(xx - yy + spread, 2.0 * xy)
+        } else {
+            vec2(2.0 * xy, yy - xx + spread)
+        };
+        let along = along.normalize();
         let across = along.perp();
         // Neither side of a wall that runs towards the line faces it, so home decides.
         let faces = if across.dot(away).abs() > FACING {

@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use super::maps::{HashMap, HashSet};
 use bevy::math::{IVec2, ivec2, ivec3};
-use bevy::platform::collections::{HashMap, HashSet};
 
 use super::TeamId;
 use super::blueprint::{Blueprint, Depth, Gateway, Phase, SIDES, Site, SiteKind, at};
@@ -133,7 +133,7 @@ impl Blueprint {
         let mut left = gates.clone();
         let mut hung = HashSet::default();
         for c in cells {
-            if !left.remove(&c) {
+            if !left.swap_remove(&c) {
                 continue;
             }
             let mut cells = vec![c];
@@ -141,7 +141,12 @@ impl Blueprint {
             while next < cells.len() {
                 let c = cells[next];
                 next += 1;
-                cells.extend(SIDES.map(|s| c + s).into_iter().filter(|q| left.remove(q)));
+                cells.extend(
+                    SIDES
+                        .map(|s| c + s)
+                        .into_iter()
+                        .filter(|q| left.swap_remove(q)),
+                );
             }
             let middle = Passage::new(plan, &cells).middle();
             let doors = middle.iter().flat_map(|c| {

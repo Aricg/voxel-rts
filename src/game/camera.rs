@@ -6,11 +6,11 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::light::CascadeShadowConfig;
 use bevy::prelude::*;
 
-use super::Town;
 use super::ending::NewGame;
 use super::options::{Canvas, Options};
 use super::terrain::shadow_cascades;
-use crate::sim::{PLAYER, SIZE};
+use super::{Me, Town};
+use crate::sim::SIZE;
 
 const NEAREST: f32 = 28.0;
 const FURTHEST: f32 = 620.0;
@@ -66,8 +66,8 @@ pub fn plugin(app: &mut App) {
 }
 
 /// Heads back to the player's town when a new game begins.
-fn go_home(_: On<NewGame>, town: Res<Town>, mut rig: Single<&mut Rig>) {
-    let hearth = town.0.teams[PLAYER].hearth.as_vec2();
+fn go_home(_: On<NewGame>, town: Res<Town>, me: Res<Me>, mut rig: Single<&mut Rig>) {
+    let hearth = town.0.teams[me.0].hearth.as_vec2();
     rig.goal.focus = vec3(hearth.x, rig.goal.focus.y, hearth.y);
 }
 
@@ -75,11 +75,10 @@ fn setup(
     mut commands: Commands,
     options: Res<Options>,
     town: Res<Town>,
+    me: Res<Me>,
     canvas: Option<Res<Canvas>>,
 ) {
-    let focus = options
-        .focus
-        .unwrap_or(town.0.teams[PLAYER].hearth.as_vec2());
+    let focus = options.focus.unwrap_or(town.0.teams[me.0].hearth.as_vec2());
     let (yaw, distance) = options.view.unwrap_or((45.0, 120.0));
     let y = town.0.world.surface(focus.as_ivec2()) as f32;
     let pose = Pose {

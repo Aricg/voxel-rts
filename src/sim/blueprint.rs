@@ -4,8 +4,8 @@
 //! the villagers work through the difference between it and the world. That is why merging,
 //! splitting and extending buildings need no special cases.
 
+use super::maps::HashMap;
 use bevy::math::{IVec2, IVec3, Vec3Swizzles, ivec2, ivec3};
-use bevy::platform::collections::HashMap;
 
 use super::TeamId;
 use super::farm::{Bed, CropKind};

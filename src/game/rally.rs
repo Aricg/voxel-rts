@@ -2,10 +2,9 @@
 
 use bevy::prelude::*;
 
-use super::Town;
 use super::mesher::MeshParts;
 use super::overlay::{self, Inks, LIFT, colour};
-use crate::sim::PLAYER;
+use super::{Me, Town};
 use crate::sim::plan::{Tool, stamp};
 
 #[derive(Component)]
@@ -24,12 +23,13 @@ fn setup(mut commands: Commands, mut inks: Inks) {
 fn draw(
     mut commands: Commands,
     town: Res<Town>,
+    me: Res<Me>,
     mut meshes: ResMut<Assets<Mesh>>,
     paint: Single<Entity, With<Paint>>,
     mut shown: Local<Vec<(IVec2, u8)>>,
 ) {
     let world = &town.0.world;
-    let spots = town.0.teams[PLAYER].rally.iter();
+    let spots = town.0.teams[me.0].rally.iter();
     let spots: Vec<(IVec2, u8)> = spots.map(|s| (s.at, world.walk(s.at).floor)).collect();
     if *shown == spots {
         return;

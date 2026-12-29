@@ -1,8 +1,8 @@
 //! The rally line: ground painted red, where a town's soldiers line up wherever it is. It holds one
 //! soldier for each cell, and those who are not on it guard the walls as usual.
 
+use super::maps::HashSet;
 use bevy::math::IVec2;
-use bevy::platform::collections::HashSet;
 
 use super::plan::{Cell, Tool, stamp};
 use super::villager::{Activity, has_room};

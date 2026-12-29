@@ -5,9 +5,15 @@ edition = "2024"
 rust-version = "1.97.1"
 publish = false
 
+[workspace]
+members = ["relay"]
+
 [dependencies]
 # Everything the default feature set brings except 2D and audio, which the game does not use yet.
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+# For maps that keep their order, which every computer in a multiplayer game has to agree on.
+indexmap = "2.15"
+voxel-relay = { path = "relay" }
 
 # Optimise a little in dev builds, and fully for dependencies, so `cargo run` is playable.
 [profile.dev]

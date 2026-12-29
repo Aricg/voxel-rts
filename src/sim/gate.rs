@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use super::maps::HashSet;
 use bevy::math::{IVec2, IVec3, Vec2, Vec2Swizzles, Vec3Swizzles, ivec2, vec2};
-use bevy::platform::collections::HashSet;
 
 use super::plan::{Cell, Plan};
 use super::voxel::Voxel;

@@ -2,8 +2,8 @@
 //! does: they gather some way off, move up to a building or a gate, burn it, move on to the next,
 //! and go home when too many are lost or time is up.
 
+use super::maps::HashSet;
 use bevy::math::{IVec2, Vec2};
-use bevy::platform::collections::HashSet;
 
 use super::blueprint::SiteKind;
 use super::plan::{Tool, stamp};

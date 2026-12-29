@@ -3,12 +3,12 @@
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
-use super::Town;
 use super::ending::NewGame;
 use super::overlay::{self, Inks, colour, outlined};
-use crate::sim::PLAYER;
-use crate::sim::plan::{Cell, Tool, stamp, stroke, swath};
+use super::{Me, Orders, Town};
+use crate::sim::plan::{Cell, Tool, stamp, swath};
 use crate::sim::world::{World, in_map};
+use crate::sim::{Order, WIDEST};
 
 /// Where the brush does nothing.
 const REFUSED: Color = Color::srgb(0.05, 0.05, 0.07);
@@ -68,7 +68,7 @@ impl Brush {
             _ => 1,
         };
         let size = &mut self.sizes[self.tool as usize];
-        *size = (*size + by).clamp(least, 21);
+        *size = (*size + by).clamp(least, WIDEST);
     }
 }
 
@@ -155,7 +155,7 @@ fn lay_path(
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<&Window>,
     mut brush: ResMut<Brush>,
-    mut town: ResMut<Town>,
+    mut orders: ResMut<Orders>,
     mut left_from: Local<Option<Vec2>>,
     mut right_from: Local<Option<Vec2>>,
 ) {
@@ -190,13 +190,23 @@ fn lay_path(
         pieces.extend(brush.line.drop_at(at));
     }
     for (from, to) in pieces {
-        for c in stroke(from, to) {
-            town.0.paint(PLAYER, Tool::Path, c, size);
-        }
+        let tool = Tool::Path;
+        orders.0.push(Order::Paint {
+            tool,
+            from,
+            to,
+            size,
+        });
     }
 }
 
-fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut town: ResMut<Town>) {
+fn paint(
+    mouse: Res<ButtonInput<MouseButton>>,
+    town: Res<Town>,
+    me: Res<Me>,
+    mut brush: ResMut<Brush>,
+    mut orders: ResMut<Orders>,
+) {
     if brush.tool == Tool::Path {
         brush.last = None;
         return;
@@ -206,7 +216,7 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
         brush.only_rally = brush.tool == Tool::Erase
             && brush.at.is_some_and(|c| {
                 let mut under = stamp(c, brush.size()).into_iter();
-                under.any(|q| town.0.is_rally(PLAYER, q))
+                under.any(|q| town.0.is_rally(me.0, q))
             });
     } else if !mouse.pressed(MouseButton::Left) {
         brush.last = None;
@@ -218,13 +228,17 @@ fn paint(mouse: Res<ButtonInput<MouseButton>>, mut brush: ResMut<Brush>, mut tow
     if from == to && !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    for c in stroke(from, to) {
-        if brush.only_rally {
-            town.0.erase_rally(PLAYER, c, brush.size());
-        } else {
-            town.0.paint(PLAYER, brush.tool, c, brush.size());
+    let (tool, size) = (brush.tool, brush.size());
+    orders.0.push(if brush.only_rally {
+        Order::EraseRally { from, to, size }
+    } else {
+        Order::Paint {
+            tool,
+            from,
+            to,
+            size,
         }
-    }
+    });
     brush.last = Some(to);
 }
 
@@ -232,13 +246,14 @@ fn show_preview(
     mut commands: Commands,
     brush: Res<Brush>,
     town: Res<Town>,
+    me: Res<Me>,
     mut meshes: ResMut<Assets<Mesh>>,
     preview: Single<Entity, With<Preview>>,
     mut shown: Local<Option<(IVec2, IVec2, Tool, i32, usize, u64)>>,
 ) {
     // The rally brush runs dry once there is a cell for every soldier.
     let room = match brush.tool {
-        Tool::Rally => town.0.rally_room(PLAYER),
+        Tool::Rally => town.0.rally_room(me.0),
         _ => 0,
     };
     let wanted = brush.at.map(|c| {
@@ -254,10 +269,10 @@ fn show_preview(
         let takes = if tool == Tool::Path {
             let t = &town.0;
             let open = under.iter().copied();
-            open.filter(|q| t.plan.can_paint(&t.world, PLAYER, tool, *q))
+            open.filter(|q| t.plan.can_paint(&t.world, me.0, tool, *q))
                 .collect()
         } else {
-            town.0.brush_reach(PLAYER, tool, c, size)
+            town.0.brush_reach(me.0, tool, c, size)
         };
         let cells: Vec<(IVec2, Color, f32)> = under
             .into_iter()
@@ -278,6 +293,7 @@ fn show_preview(
 fn show_unfinished(
     mut commands: Commands,
     town: Res<Town>,
+    me: Res<Me>,
     time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     ghost: Single<Entity, With<Ghost>>,
@@ -291,7 +307,7 @@ fn show_unfinished(
         return;
     }
     (*revision, *since) = (town.0.revision, 0.0);
-    let cells = town.0.unfinished_cells(PLAYER).into_iter();
+    let cells = town.0.unfinished_cells(me.0).into_iter();
     let cells = cells.filter_map(|c| {
         let tool = match town.0.plan.get(c) {
             Cell::Path => Tool::Path,

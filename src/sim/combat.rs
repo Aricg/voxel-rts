@@ -1,8 +1,8 @@
 //! Fighting: soldiers go after anyone from another town on their own side of the front line, shoot at
 //! those a little way past it, and clear away what they have burnt down.
 
+use super::maps::{HashMap, HashSet};
 use bevy::math::IVec2;
-use bevy::platform::collections::{HashMap, HashSet};
 
 use super::plan::stamp;
 use super::raid::Target;

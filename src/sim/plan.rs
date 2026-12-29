@@ -1,6 +1,6 @@
 //! What the teams have painted. One entry per ground cell, which belongs to one team.
 
-use std::collections::HashSet;
+use super::maps::HashSet;
 
 use bevy::math::{IVec2, ivec2};
 
