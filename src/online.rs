@@ -49,8 +49,9 @@ enum News {
 
 /// What it takes to introduce ourselves again after the connection broke.
 struct Caller {
-    /// The server's name as it was typed, and that with a port.
+    /// The server's name and path as they were typed, and the name with a port.
     host: String,
+    path: String,
     address: String,
     room: String,
     key: u64,
@@ -76,7 +77,7 @@ impl Caller {
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(SILENCE))?;
         stream.set_write_timeout(Some(SILENCE))?;
-        ask(&mut stream, &self.host)?;
+        ask(&mut stream, &self.host, &self.path)?;
         let hello = ToServer::Hello {
             protocol: PROTOCOL,
             rules: rules(),
@@ -205,11 +206,12 @@ pub struct Session {
 impl Session {
     /// Takes a seat in a room, and says which map to play on.
     pub fn join(address: &str, room: &str) -> Result<(Self, u64), String> {
-        let (host, port) = address
+        let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+        let (host, port) = server
             .rsplit_once(':')
             .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
             .and_then(|(host, port)| Some((host, port.parse().ok()?)))
-            .unwrap_or((address, PUBLIC_PORT));
+            .unwrap_or((server, PUBLIC_PORT));
         // Nginx answers only to the name, and a server may shut out whoever comes without it.
         let bare = host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
         if bare && port == PUBLIC_PORT {
@@ -217,6 +219,7 @@ impl Session {
         }
         let caller = Caller {
             host: host.into(),
+            path: if path.is_empty() { "/" } else { path }.into(),
             address: format!("{host}:{port}"),
             room: room.into(),
             key: RandomState::new().hash_one(Instant::now()),

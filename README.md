@@ -55,8 +55,9 @@ cargo run --release -- --join voxel.example --room teapot
 ```
 
 Use the server's host name; its bare IP address is refused. `voxel.example` stands for the name whoever
-runs the server gave you. If it is not a public name, each of you first adds it to the hosts file
-(`/etc/hosts`, or `C:\Windows\System32\drivers\etc\hosts` on Windows), with the address of the server:
+runs the server gave you, which may end in a path, as in `example.com/game`. If it is not a public name,
+each of you first adds it to the hosts file (`/etc/hosts`, or `C:\Windows\System32\drivers\etc\hosts` on
+Windows), with the address of the server:
 
 ```
 203.0.113.5  voxel.example

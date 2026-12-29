@@ -13,7 +13,7 @@ const HELP: &str = "\
 Usage: voxel-rts [options]
 
   --seed <number>       World to generate (default 7)
-  --join <host[:port]>  Play against another person, over the server at this address (port 80)
+  --join <address>      Play against another person, over the server at this host[:port][/path]
   --room <name>         Meet them in this room on the server (default main)
   --solo                Play without a rival town
   --demo                Start with a small village already painted

@@ -175,6 +175,7 @@ fn a_bare_address_is_refused() {
     for address in [
         "203.0.113.5",
         "203.0.113.5:80",
+        "203.0.113.5/game",
         "[2001:db8::5]",
         "2001:db8::5",
     ] {

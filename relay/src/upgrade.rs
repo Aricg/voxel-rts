@@ -20,10 +20,12 @@ fn read_head(stream: &mut impl Read) -> io::Result<String> {
     String::from_utf8(head).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Asks for a connection to the relay. Nginx goes by the host name to tell it from other sites.
-pub fn ask(stream: &mut (impl Read + Write), host: &str) -> io::Result<()> {
-    let request =
-        format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: {NAME}\r\n\r\n");
+/// Asks for a connection to the relay. Nginx goes by the host name and the path to tell it from
+/// other sites. The relay itself takes any path.
+pub fn ask(stream: &mut (impl Read + Write), host: &str, path: &str) -> io::Result<()> {
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: {NAME}\r\n\r\n"
+    );
     stream.write_all(request.as_bytes())?;
     let head = read_head(stream)?;
     let answer = head.lines().next().unwrap_or_default();
@@ -86,7 +88,7 @@ mod tests {
 
     #[test]
     fn nothing_after_the_request_is_lost() {
-        let mut w = wire("GET / HTTP/1.1\r\nhost: x\r\nupgrade: Voxel-Relay\r\n\r\nhello");
+        let mut w = wire("GET /game HTTP/1.1\r\nhost: x\r\nupgrade: Voxel-Relay\r\n\r\nhello");
         assert!(answer(&mut w).unwrap());
         assert!(w.sent.starts_with(b"HTTP/1.1 101 "));
         assert_eq!(w.incoming, b"hello");
@@ -101,7 +103,7 @@ mod tests {
 
     #[test]
     fn only_a_relay_will_do() {
-        let ask = |answer| ask(&mut wire(answer), "x");
+        let ask = |answer| ask(&mut wire(answer), "x", "/");
         assert!(ask("HTTP/1.1 101 Switching Protocols\r\n\r\n").is_ok());
         assert!(ask("HTTP/1.1 200 OK\r\n\r\n").is_err());
         assert!(ask("HTTP/1.1 502 Bad Gateway\r\n\r\n").is_err());
@@ -109,10 +111,10 @@ mod tests {
     }
 
     #[test]
-    fn the_server_hears_the_name_that_was_typed() {
+    fn the_server_hears_the_address_that_was_typed() {
         let mut w = wire("HTTP/1.1 101 Switching Protocols\r\n\r\n");
-        ask(&mut w, "voxel.example").unwrap();
+        ask(&mut w, "voxel.example", "/game").unwrap();
         let sent = String::from_utf8(w.sent).unwrap();
-        assert!(sent.contains("\r\nHost: voxel.example\r\n"));
+        assert!(sent.starts_with("GET /game HTTP/1.1\r\nHost: voxel.example\r\n"));
     }
 }
