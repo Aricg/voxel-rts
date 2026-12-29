@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -49,6 +49,8 @@ enum News {
 
 /// What it takes to introduce ourselves again after the connection broke.
 struct Caller {
+    /// The server's name as it was typed, and that with a port.
+    host: String,
     address: String,
     room: String,
     key: u64,
@@ -74,7 +76,7 @@ impl Caller {
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(SILENCE))?;
         stream.set_write_timeout(Some(SILENCE))?;
-        ask(&mut stream)?;
+        ask(&mut stream, &self.host)?;
         let hello = ToServer::Hello {
             protocol: PROTOCOL,
             rules: rules(),
@@ -203,16 +205,19 @@ pub struct Session {
 impl Session {
     /// Takes a seat in a room, and says which map to play on.
     pub fn join(address: &str, room: &str) -> Result<(Self, u64), String> {
-        let has_port = address.rsplit_once(':').is_some_and(|(host, port)| {
-            port.parse::<u16>().is_ok() && (!host.contains(':') || host.ends_with(']'))
-        });
-        let address = if has_port {
-            address.into()
-        } else {
-            format!("{address}:{PUBLIC_PORT}")
-        };
+        let (host, port) = address
+            .rsplit_once(':')
+            .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
+            .and_then(|(host, port)| Some((host, port.parse().ok()?)))
+            .unwrap_or((address, PUBLIC_PORT));
+        // Nginx answers only to the name, and a server may shut out whoever comes without it.
+        let bare = host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
+        if bare && port == PUBLIC_PORT {
+            return Err(format!("Join by the server's host name, not {host}"));
+        }
         let caller = Caller {
-            address,
+            host: host.into(),
+            address: format!("{host}:{port}"),
             room: room.into(),
             key: RandomState::new().hash_one(Instant::now()),
             game: 0,

@@ -3,9 +3,6 @@
 
 use std::io::{self, Read, Write};
 
-/// The name Nginx knows the server by. Players send it whatever address they typed, so nobody needs
-/// that name in their hosts file.
-pub const HOST: &str = "voxel.test";
 const NAME: &str = "voxel-relay";
 const LONGEST_HEAD: usize = 8 * 1024;
 
@@ -23,10 +20,10 @@ fn read_head(stream: &mut impl Read) -> io::Result<String> {
     String::from_utf8(head).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Asks for a connection to the relay.
-pub fn ask(stream: &mut (impl Read + Write)) -> io::Result<()> {
+/// Asks for a connection to the relay. Nginx goes by the host name to tell it from other sites.
+pub fn ask(stream: &mut (impl Read + Write), host: &str) -> io::Result<()> {
     let request =
-        format!("GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: Upgrade\r\nUpgrade: {NAME}\r\n\r\n");
+        format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: {NAME}\r\n\r\n");
     stream.write_all(request.as_bytes())?;
     let head = read_head(stream)?;
     let answer = head.lines().next().unwrap_or_default();
@@ -97,16 +94,25 @@ mod tests {
 
     #[test]
     fn browsers_are_turned_away() {
-        let mut w = wire("GET / HTTP/1.1\r\nHost: voxel.test\r\n\r\n");
+        let mut w = wire("GET / HTTP/1.1\r\nHost: voxel.example\r\n\r\n");
         assert!(!answer(&mut w).unwrap());
         assert!(w.sent.starts_with(b"HTTP/1.1 404 "));
     }
 
     #[test]
     fn only_a_relay_will_do() {
-        assert!(ask(&mut wire("HTTP/1.1 101 Switching Protocols\r\n\r\n")).is_ok());
-        assert!(ask(&mut wire("HTTP/1.1 200 OK\r\n\r\n")).is_err());
-        assert!(ask(&mut wire("HTTP/1.1 502 Bad Gateway\r\n\r\n")).is_err());
-        assert!(ask(&mut wire("")).is_err());
+        let ask = |answer| ask(&mut wire(answer), "x");
+        assert!(ask("HTTP/1.1 101 Switching Protocols\r\n\r\n").is_ok());
+        assert!(ask("HTTP/1.1 200 OK\r\n\r\n").is_err());
+        assert!(ask("HTTP/1.1 502 Bad Gateway\r\n\r\n").is_err());
+        assert!(ask("").is_err());
+    }
+
+    #[test]
+    fn the_server_hears_the_name_that_was_typed() {
+        let mut w = wire("HTTP/1.1 101 Switching Protocols\r\n\r\n");
+        ask(&mut w, "voxel.example").unwrap();
+        let sent = String::from_utf8(w.sent).unwrap();
+        assert!(sent.contains("\r\nHost: voxel.example\r\n"));
     }
 }

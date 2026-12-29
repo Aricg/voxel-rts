@@ -10,7 +10,7 @@ mod upgrade;
 
 pub use message::{FromServer, PROTOCOL, State, ToServer, Turn, read_frame};
 pub use server::{Server, TICKS_PER_TURN, TURN};
-pub use upgrade::{HOST, ask};
+pub use upgrade::ask;
 
 /// Where players look for the server unless told otherwise. Nginx listens there.
 pub const PUBLIC_PORT: u16 = 80;

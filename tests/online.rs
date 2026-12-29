@@ -170,6 +170,19 @@ fn a_difference_is_noticed() {
     });
 }
 
+#[test]
+fn a_bare_address_is_refused() {
+    for address in [
+        "203.0.113.5",
+        "203.0.113.5:80",
+        "[2001:db8::5]",
+        "2001:db8::5",
+    ] {
+        let why = Session::join(address, "bare").err().unwrap();
+        assert!(why.starts_with("Join by the server's host name"), "{why}");
+    }
+}
+
 /// Fights, fires and raids included, which take a while to come about.
 #[test]
 fn the_same_orders_always_make_the_same_game() {

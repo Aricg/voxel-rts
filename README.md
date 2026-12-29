@@ -17,7 +17,7 @@ cargo run -- --demo --skip 600  # a village after ten minutes
 cargo run -- --demo --skip 600 --bench 8  # measure the frame rate, then quit
 cargo run -- --demo --skip 1080 --fire 15  # the same, with a house on fire
 cargo run -- --demo --skip 600 --soldiers 30  # the same, with soldiers on the walls
-cargo run -- --join my.server   # against another person, see below
+cargo run -- --join voxel.example  # against another person, see below
 cargo test --workspace          # building rules, villagers and multiplayer, without a window
 cargo run --example growth      # how the two towns develop, as numbers
 cargo run --example war         # how the rival's attacks go, as numbers
@@ -51,10 +51,18 @@ Both of you join the same room on a server. The first to come leads the blue tow
 red one, and the game starts once both are there.
 
 ```sh
-cargo run --release -- --join my.server --room teapot
+cargo run --release -- --join voxel.example --room teapot
 ```
 
-Without `--room` you meet in the room `main`. Anyone who knows the address and the room can take a free
+Use the server's host name; its bare IP address is refused. `voxel.example` stands for the name whoever
+runs the server gave you. If it is not a public name, each of you first adds it to the hosts file
+(`/etc/hosts`, or `C:\Windows\System32\drivers\etc\hosts` on Windows), with the address of the server:
+
+```
+203.0.113.5  voxel.example
+```
+
+Without `--room` you meet in the room `main`. Anyone who knows the server and the room can take a free
 seat, so pick a name that others will not guess. Nothing is encrypted.
 
 It plays like the game against the computer, with these differences:
@@ -83,7 +91,9 @@ target/release/voxel-relay 0.0.0.0:7878  # also for other computers, without Ngi
 To try it on one computer, join `localhost:7878` twice.
 
 On a real server it sits behind Nginx on port 80, which it can share with websites: a game starts with
-an ordinary HTTP upgrade request for the host `voxel.test`, whatever address you typed. With systemd:
+an ordinary HTTP upgrade request for the host name you joined by. `relay/nginx.conf` answers only to
+`voxel.example`: put a name there that others will not guess, and keep it out of public places. With
+systemd:
 
 ```sh
 sudo install target/release/voxel-relay /usr/local/bin/
